@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   quant-api:
     image: registry.example.com/wukongquant/quant-api:latest
