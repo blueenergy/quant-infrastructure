@@ -1,6 +1,6 @@
-# Standalone backtest-worker (external_k8s). Single replica; screening must not duplicate.
+# Queue worker for backtest_tasks (external_k8s). Horizontally scalable.
 #
-#   K8S_NAMESPACE=aipoc ../deploy-quant-role.sh backtest
+#   K8S_NAMESPACE=aipoc K8S_REPLICAS=2 ../deploy-quant-role.sh backtest
 #
 apiVersion: apps/v1
 kind: Deployment
@@ -9,9 +9,12 @@ metadata:
   labels:
     app: backtest-worker
 spec:
-  replicas: 1
+  replicas: 2
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: backtest-worker
@@ -20,6 +23,7 @@ spec:
       labels:
         app: backtest-worker
     spec:
+      terminationGracePeriodSeconds: 120
       containers:
         - name: worker
           image: backtest-worker:latest
@@ -30,6 +34,8 @@ spec:
           env:
             - name: TZ
               value: Asia/Shanghai
+            - name: BACKTEST_ROLE
+              value: worker
             - name: MONGO_URI
               valueFrom:
                 secretKeyRef:
@@ -54,13 +60,15 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             - name: ENABLE_SCREENING
-              value: "true"
-            - name: SCREENING_MODE
-              value: conservative
+              value: "false"
             - name: LOG_LEVEL
               value: INFO
             - name: BACKTEST_POLL_INTERVAL
               value: "5"
+            - name: BACKTEST_LEASE_SECONDS
+              value: "300"
+            - name: BACKTEST_HEARTBEAT_SECONDS
+              value: "30"
           resources:
             requests:
               cpu: "500m"
@@ -68,6 +76,18 @@ spec:
             limits:
               cpu: "4"
               memory: "4Gi"
+          livenessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/backtest_worker_healthy"]
+            initialDelaySeconds: 45
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/backtest_worker_healthy"]
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
           volumeMounts:
             - name: cache
               mountPath: /app/cache
