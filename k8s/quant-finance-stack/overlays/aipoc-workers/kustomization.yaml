@@ -21,7 +21,7 @@ labels:
 images:
   - name: quant-scorer:latest
     newName: registry.example.com/wukongquant/quant-scorer
-    newTag: sha-86e6d7b
+    newTag: sha-46af3bf
   - name: quant-data-engine:latest
     newName: registry.example.com/wukongquant/quant-data-engine
     newTag: sha-d0e0f04
