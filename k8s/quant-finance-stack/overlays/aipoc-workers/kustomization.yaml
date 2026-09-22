@@ -30,4 +30,4 @@ images:
     newTag: sha-3860504
   - name: quant-analyzer:latest
     newName: registry.example.com/wukongquant/quant-analyzer
-    newTag: sha-0ab6fcf
+    newTag: sha-1343802
