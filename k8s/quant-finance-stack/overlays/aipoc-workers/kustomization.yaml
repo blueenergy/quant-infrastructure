@@ -31,3 +31,6 @@ images:
   - name: quant-analyzer:latest
     newName: registry.example.com/wukongquant/quant-analyzer
     newTag: sha-2d704fa
+  - name: quant-model-trainer:latest
+    newName: registry.example.com/wukongquant/quant-model-trainer
+    newTag: sha-63f24c2
