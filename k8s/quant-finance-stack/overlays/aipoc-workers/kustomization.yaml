@@ -33,4 +33,4 @@ images:
     newTag: sha-f52eec6
   - name: quant-model-trainer:latest
     newName: registry.example.com/wukongquant/quant-model-trainer
-    newTag: sha-a935423
+    newTag: sha-5dea655
