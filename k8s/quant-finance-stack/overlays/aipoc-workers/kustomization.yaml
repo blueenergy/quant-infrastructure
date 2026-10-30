@@ -30,7 +30,7 @@ images:
     newTag: sha-169f4e7
   - name: quant-analyzer:latest
     newName: registry.example.com/wukongquant/quant-analyzer
-    newTag: sha-ba4ce9a
+    newTag: sha-3bb76d8
   - name: quant-model-trainer:latest
     newName: registry.example.com/wukongquant/quant-model-trainer
     newTag: sha-0fa5c6c
