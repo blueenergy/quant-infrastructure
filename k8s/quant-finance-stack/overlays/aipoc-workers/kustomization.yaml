@@ -27,7 +27,7 @@ images:
     newTag: sha-3f1d514
   - name: backtest-worker:latest
     newName: registry.example.com/wukongquant/backtest-worker
-    newTag: sha-c974468
+    newTag: sha-12aff49
   - name: quant-analyzer:latest
     newName: registry.example.com/wukongquant/quant-analyzer
     newTag: sha-8b2609c
