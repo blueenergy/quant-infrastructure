@@ -278,13 +278,18 @@ services:
     environment:
       - TZ=Asia/Shanghai
       # Reports are ~200KB and stored inline in Mongo, so there is no report volume.
-      - FACTOR_BACKTEST_LOOP_LIMIT=${FACTOR_BACKTEST_LOOP_LIMIT:-1}
+      # limit_per_iteration is a SEQUENTIAL job count per loop tick (process_one
+      # claims and runs one job to completion before returning), not a concurrency
+      # limit -- so raising it does not multiply peak memory.
+      - FACTOR_BACKTEST_LOOP_LIMIT=${FACTOR_BACKTEST_LOOP_LIMIT:-6}
       # The diagnostics stage runs tens of minutes inside one call, so the
       # stale threshold has to sit well above any healthy job.
       - FACTOR_BACKTEST_STALE_MINUTES=${FACTOR_BACKTEST_STALE_MINUTES:-120}
       # Deliberately under the memory limit below: the guard works off an
-      # estimate, so it needs room for the estimate to be wrong.
-      - FACTOR_BACKTEST_MEMORY_BUDGET_GB=${FACTOR_BACKTEST_MEMORY_BUDGET_GB:-6}
+      # estimate, so it needs room for the estimate to be wrong. A CSI1000 x
+      # 158-factor run peaked at 4.2GB RSS, so 8 leaves headroom without
+      # letting a single job claim most of the host.
+      - FACTOR_BACKTEST_MEMORY_BUDGET_GB=${FACTOR_BACKTEST_MEMORY_BUDGET_GB:-8}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -294,13 +299,22 @@ services:
     # Resource limits come from the default below or docker-compose.115.yml;
     # common.env cannot set them (it is env_file, not compose interpolation):
     #   FACTOR_RESEARCHER_CPU_LIMIT, FACTOR_RESEARCHER_MEM_LIMIT
-    # A CSI1000 x 158-factor run peaked at 4.2GB RSS, so the 8g default only
-    # suits a host that is not also running Mongo. 115 caps this at 3g.
+    # Raised 2026-11-30 from cpus=2 / memory=8g. The backtest fans out over
+    # 8 parallel Mongo price readers (FactorBacktestParams.workers=8), so a
+    # 2-CPU cap oversubscribed them; 8 matches the internal fan-out.
+    # Memory stays at 12g, four GB above the 8 GB per-job budget: the guard
+    # works off an estimate, so the limit has to leave the estimate room to be
+    # wrong. The 2026-11-30 draft went to 16g / 12 and was trimmed back on
+    # 2026-12-01 -- on a 39 GiB WSL host that already shares memory with
+    # quant-mongodb's 16 GiB ceiling, and where an unbounded aggregation
+    # exhausted the host once, that pairing left too little margin.
+    # 115 no longer runs this service at all (it is quant-web only since
+    # 2026-12-01), so these defaults apply to the local WSL stack alone.
     deploy:
       resources:
         limits:
-          cpus: "${FACTOR_RESEARCHER_CPU_LIMIT:-2}"
-          memory: "${FACTOR_RESEARCHER_MEM_LIMIT:-8g}"
+          cpus: "${FACTOR_RESEARCHER_CPU_LIMIT:-8}"
+          memory: "${FACTOR_RESEARCHER_MEM_LIMIT:-12g}"
         reservations:
           cpus: "0"
           memory: 256m
