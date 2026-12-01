@@ -28,6 +28,14 @@ services:
       resources:
         limits:
           memory: 128m
+    # 公网前端加固：用仓内的模板覆盖镜像内置模板。同一份文件盖两个路径 ——
+    # SSL 缺失时 entrypoint 会 fallback 到 http.conf.template，若不盖它，
+    # 加固会静默失效并回到未加固的 HTTP 配置。盖到同一份文件后，证书缺失
+    # 会让 nginx 启动直接失败（ssl_certificate 参数为空），错误响亮可见。
+    # 背景：projects/trading/ops/115-shared-mongodb-tailnet-plan-20261201.md
+    volumes:
+      - ./nginx/quant-web-115-hardened.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/quant-web-115-hardened.conf.template:/etc/nginx/templates/http.conf.template:ro
 
   # 115 只保留最小采集角色；不再跑 realtime bridge / worker。
   quant-data-engine:

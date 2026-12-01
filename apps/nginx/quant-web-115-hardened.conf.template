@@ -1,0 +1,167 @@
+# ─────────────────────────────────────────────────────────────────────────
+# 115 公网前端 nginx 模板（HTTPS + 加固）— 2026-12-01
+#
+# 用途：115 的 quant-web 容器（nginx）反代本机 quant-api（走 tailnet）。
+# 起源：quantFinance-dashboard/nginx.template.conf 的 HTTPS 变体，按 Ubuntu 那台
+#       2026-11-30 的加固规则裁剪，见 vault
+#       projects/trading/ops/ubuntu-quant-web-tailscale-20261129.md §公网入口加固
+#       与 projects/trading/ops/115-shared-mongodb-tailnet-plan-20261201.md
+#
+# 挂载方式（docker-compose.115.yml）：同一份文件同时覆盖两个模板路径
+#   /etc/nginx/templates/default.conf.template   ← SSL 可用时的正常路径
+#   /etc/nginx/templates/http.conf.template      ← SSL 缺失时的 fallback 路径
+#
+# 为什么两个都盖：docker-entrypoint.sh 在 SSL_CERT/SSL_KEY 缺失时会 fallback 到
+# http.conf.template（镜像内置的未加固版本），加固会静默失效。盖到同一个文件后，
+# 证书缺失会让 nginx 启动直接失败（ssl_certificate 参数为空），错误响亮可见。
+#
+# envsubst 只替换这 8 个变量（见 docker-entrypoint.sh:25）：
+#   $BACKEND_URL $MCP_URL $MCP_READ_URL $MCP_ACTIONS_URL
+#   $ASSISTANT_URL $WS_WORKER_HOST $SSL_CERT $SSL_KEY
+#   新增变量必须同步改 entrypoint 的 envsubst 列表，否则不会被替换。
+# ─────────────────────────────────────────────────────────────────────────
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# /api/auth/* 限流：1 r/s，突发 5。与 Ubuntu 那台实测一致（10 连发前 6 个 422、后 4 个 429）。
+limit_req_zone $binary_remote_addr zone=auth_limit:10m rate=1r/s;
+limit_req_status 429;
+
+# ── HTTP (80)：只留健康检查，其余一律跳 HTTPS ────────────────────────────
+server {
+    listen 80;
+    server_name _;
+    server_tokens off;
+
+    location = /health {
+        access_log off;
+        add_header Content-Type text/plain;
+        return 200 "healthy\n";
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# ── HTTPS (443)：公网唯一入口 ─────────────────────────────────────────────
+server {
+    listen 443 ssl;
+    server_name _;
+    server_tokens off;
+
+    ssl_certificate     $SSL_CERT;
+    ssl_certificate_key $SSL_KEY;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers on;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384;
+
+    root /usr/share/nginx/html;
+    index index.html;
+    client_max_body_size 10m;
+    resolver 127.0.0.11 ipv6=off valid=10s;
+    resolver_timeout 5s;
+
+    # 只保留 BACKEND_URL：MCP / assistant / ws 在本模板里全部 404，
+    # 对应的 5 个 set 已删除。若将来要恢复其中任一路由，先回来加 set。
+    set $backend_url "$BACKEND_URL";
+
+    # 安全头：server 级。注意 nginx 的 add_header 不被继承 —— 凡是自己写了
+    # add_header 的 location，都在下面重复声明这 4 条。
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # ── 公网不可达的路径（一律 404）────────────────────────────────────
+    # nginx 先按最长前缀匹配，所以 /api/mcp 会先于 /api/ 命中。
+    # FastAPI 文档面：115 此前公网可读（/docs /openapi.json 均为 200），本模板关闭。
+    location /docs { return 404; }
+    location /redoc { return 404; }
+    location /openapi.json { return 404; }
+
+    # MCP 端点：本机 3002/3003 挂到公网等于把内网工具面暴露。
+    location /api/mcp { return 404; }
+
+    # 助手（已下线）与通用 WebSocket 端口代理（公网可借它探测本机任意端口）。
+    location /assistant { return 404; }
+    location /ws { return 404; }
+
+    # ── 静态前端 ────────────────────────────────────────────────────────
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
+    location ~* \.(?:js|css|woff2?|ttf|otf)$ {
+        try_files $uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
+    location ~* \.(png|jpg|jpeg|gif|ico|svg)$ {
+        expires 30d;
+        add_header Cache-Control "public, max-age=2592000";
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
+    # ── 认证：限流 ──────────────────────────────────────────────────────
+    location /api/auth/ {
+        limit_req zone=auth_limit burst=5 nodelay;
+        proxy_pass $backend_url$request_uri;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_redirect off;
+    }
+
+    # ── 业务 API + 记录：反代本机 quant-api ─────────────────────────────
+    location /api/ {
+        proxy_pass $backend_url$request_uri;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_redirect off;
+    }
+
+    location /records/ {
+        proxy_pass $backend_url$request_uri;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # ── 健康检查（本机探活 / 容器 healthcheck）──────────────────────────
+    location = /health {
+        access_log off;
+        add_header Content-Type text/plain;
+        return 200 "healthy\n";
+    }
+
+    gzip on;
+    gzip_types text/plain text/css application/javascript application/json application/xml image/svg+xml font/ttf font/otf application/font-woff application/font-woff2;
+    gzip_min_length 1024;
+    gzip_comp_level 5;
+    gzip_vary on;
+    gzip_proxied any;
+}
