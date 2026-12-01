@@ -1,10 +1,10 @@
-# 115 生产机（8GB RAM）应用栈内存上限 override。
+# 115 公网壳的 compose override。
 #
-# 115 是自给自足的最小业务节点：quant-web + quant-api + quant-data-engine
-# （infra 侧另跑 quant-mongodb 和 portainer）。其余服务由 deploy.sh 的
-# COMPOSE_HOST_PROFILE=115 白名单默认拒绝（ALLOWED_SERVICES_ON_115），
-# 重 worker 由 K8s / 本机 WSL 承担。所以本 overlay 只保留这三个服务的
-# cgroup 上限。
+# 2026-12-01 起 115 只跑 quant-web（nginx），反代交易机的 quant-api（走 tailnet）；
+# 不再有自己的 quant-api / quant-data-engine / quant-mongodb。其余服务由
+# deploy.sh 的 COMPOSE_HOST_PROFILE=115 白名单默认拒绝（ALLOWED_SERVICES_ON_115），
+# 重 worker 由 K8s / 本机 WSL 承担。
+# 背景：llm-wiki projects/trading/ops/115-shared-mongodb-tailnet-plan-20261201.md
 #
 # 启用方式（二选一）:
 #   1. common.env 设置 COMPOSE_HOST_PROFILE=115，然后 ./deploy.sh
@@ -15,14 +15,6 @@
 # 的实际生效值。
 
 services:
-  quant-api:
-    deploy:
-      resources:
-        limits:
-          memory: 1200m
-        reservations:
-          memory: 256m
-
   quant-web:
     deploy:
       resources:
@@ -44,12 +36,3 @@ services:
       interval: 30s
       timeout: 3s
       retries: 3
-
-  # 115 只保留最小采集角色；不再跑 realtime bridge / worker。
-  quant-data-engine:
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-        reservations:
-          memory: 128m
