@@ -36,6 +36,14 @@ services:
     volumes:
       - ./nginx/quant-web-115-hardened.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./nginx/quant-web-115-hardened.conf.template:/etc/nginx/templates/http.conf.template:ro
+    # 镜像内置的 healthcheck 是 `wget http://127.0.0.1/`。加固模板把 HTTP 的 /
+    # 改成 301 → HTTPS，wget 会跟随到 https://127.0.0.1/，证书对不上就判定
+    # unhealthy，deploy.sh 的 --wait 随之失败。改打 /health（返回 200）。
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1/health || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
 
   # 115 只保留最小采集角色；不再跑 realtime bridge / worker。
   quant-data-engine:
