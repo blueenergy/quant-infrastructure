@@ -42,6 +42,13 @@ server {
         return 200 "healthy\n";
     }
 
+    # Let's Encrypt HTTP-01 (certbot webroot)。放在 location / 之前，避免被 301 掉。
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/acme;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+
     location / {
         return 301 https://$host$request_uri;
     }
