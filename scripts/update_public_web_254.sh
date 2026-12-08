@@ -38,11 +38,16 @@ if ! flock -n 9; then
 fi
 
 # Latest main SHA from the public GitHub API (no token; ~12 requests/hour).
-sha="$(
-  curl -fsSL -m 15 -H 'Accept: application/vnd.github+json' \
-    "https://api.github.com/repos/${REPO}/commits/${BRANCH}" \
-    | grep -m1 '"sha"' | cut -d'"' -f4 || true
-)"
+# Write the response to a file: `grep -m1` closes the pipe early, which makes
+# curl report "Failure writing output to destination" (exit 23).
+api_tmp="$(mktemp)"
+trap 'rm -f "$api_tmp"' EXIT
+if ! curl -fsSL -m 15 -H 'Accept: application/vnd.github+json' \
+  "https://api.github.com/repos/${REPO}/commits/${BRANCH}" -o "$api_tmp"; then
+  log "failed to fetch ${REPO}@${BRANCH}; skip"
+  exit 1
+fi
+sha="$(grep -m1 '"sha"' "$api_tmp" | cut -d'"' -f4 || true)"
 if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
   log "failed to read latest sha from ${REPO}@${BRANCH}; skip"
   exit 1
