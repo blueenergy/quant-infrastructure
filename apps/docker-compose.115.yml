@@ -1,9 +1,8 @@
 # 115 公网壳的 compose override。
 #
-# 2026-12-01 起 115 只跑 quant-web（nginx），反代交易机的 quant-api（走 tailnet）；
-# 不再有自己的 quant-api / quant-data-engine / quant-mongodb。其余服务由
-# deploy.sh 的 COMPOSE_HOST_PROFILE=115 白名单默认拒绝（ALLOWED_SERVICES_ON_115），
-# 重 worker 由 K8s / 本机 WSL 承担。
+# 2026-12-08 起公网 quant-web 已迁到 254.11（quant-web-build），115 的
+# ALLOWED_SERVICES_ON_115 为空；本文件的 quant-web 服务仅保留作手工回滚，
+# 不再由 CI / 裸 deploy.sh 自动拉起。115 现在只跑 GitLab/Portainer 等 infra 容器。
 # 背景：llm-wiki projects/trading/ops/115-shared-mongodb-tailnet-plan-20261201.md
 #
 # 启用方式（二选一）:
