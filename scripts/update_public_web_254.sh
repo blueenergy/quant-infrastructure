@@ -27,6 +27,7 @@ LOG="${LOG:-/root/quant-web/update.log}"
 LOCK="${LOCK:-/tmp/quant-web-update.lock}"
 TEMPLATE="${TEMPLATE:-/root/quant-web-backup/quant-web-115-hardened.conf.template}"
 CERT_DIR="${CERT_DIR:-/etc/nginx/cert}"
+ACME_DIR="${ACME_DIR:-/root/quant-web/acme}"
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
 
@@ -72,6 +73,10 @@ if [ ! -f "$TEMPLATE" ]; then
   log "refusing to deploy: missing nginx template ${TEMPLATE}"
   exit 1
 fi
+if [ ! -d "$ACME_DIR" ]; then
+  log "refusing to deploy: missing ACME webroot ${ACME_DIR}"
+  exit 1
+fi
 
 log "current=${current} target=${tag}; pulling"
 if ! docker pull "$image" >>"$LOG" 2>&1; then
@@ -86,6 +91,7 @@ run_container() {
   docker run -d --name "$CONTAINER" --restart unless-stopped --memory 128m \
     -p 80:80 -p 443:443 \
     -v "${CERT_DIR}:/etc/nginx/cert:ro" \
+    -v "${ACME_DIR}:/var/www/acme:ro" \
     -v "${TEMPLATE}:/etc/nginx/templates/default.conf.template:ro" \
     -v "${TEMPLATE}:/etc/nginx/templates/http.conf.template:ro" \
     -e BACKEND_URL=http://100.118.54.66:3001 \
