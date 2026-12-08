@@ -194,16 +194,16 @@ stop_mcp_on_115() {
   "${COMPOSE[@]}" --profile mcp rm -f quant-mcp-read quant-mcp-actions 2>/dev/null || true
 }
 
-# 115 is a public edge shell: quant-web (nginx) only, plus Portainer from the
-# infra stack. Since 2026-12-01 it reverse-proxies the trading machine's
-# quant-api over Tailscale instead of running its own api, data-engine or
-# Mongo — see llm-wiki projects/trading/ops/115-shared-mongodb-tailnet-plan-20261201.
+# 115 no longer serves the public web: on 2026-12-08 www.wukongquant.top moved
+# to 254.11 (quant-web-build), where quant-web runs as a standalone container
+# updated by scripts/update_public_web_254.sh. 115 keeps GitLab/Portainer; the
+# app-stack allowlist is empty on purpose.
+#
 # Default-deny, not a one-time cleanup: a new service, a CI dispatch for a
 # worker, or a bare `./deploy.sh` (which used to mean "up the whole stack")
-# must never bring anything else back. The heavier workers live in K8s / the
-# local WSL host; see docker-compose.115.yml for the corresponding memory-limit
-# trim.
-ALLOWED_SERVICES_ON_115=(quant-web)
+# must never bring anything back. The heavier workers live in K8s / the local
+# WSL host; see docker-compose.115.yml for the corresponding memory-limit trim.
+ALLOWED_SERVICES_ON_115=()
 # Containers from other compose projects that must not run on this host.
 FORBIDDEN_CONTAINERS_ON_115=(quant-assistant)
 
@@ -640,6 +640,13 @@ main() {
   filter_services_on_115
   stop_mcp_on_115
   stop_services_not_allowed_on_115
+  # An empty allowlist must stop here: without an early return, a bare
+  # `./deploy.sh` would pass no service names to `docker compose up` and bring
+  # the whole stack back. The stop above has already removed the old containers.
+  if _host_is_115 && [ "${#ALLOWED_SERVICES_ON_115[@]}" -eq 0 ]; then
+    log "COMPOSE_HOST_PROFILE=115: allowlist is empty; nothing to deploy"
+    return 0
+  fi
   filter_services_for_external_runtimes
   if [ "$explicit_services" -eq 1 ] && [ "${#SERVICES[@]}" -eq 0 ]; then
     log "No services left to deploy after runtime/MCP/115-allowlist filters"
