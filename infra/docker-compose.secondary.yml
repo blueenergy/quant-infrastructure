@@ -1,21 +1,73 @@
-# 灾备 Secondary override（本机之外的第二台：Mac 192.168.3.5 / 云主机同理）
+# 灾备 Secondary override（Mac + Tailscale sidecar）
 #
-# 与 docker-compose.115.yml 同一思路：共用服务名 mongodb、同一套数据卷，
-# 只把配置换成 replica 版（mongod-replica.conf）+ 压住资源 —— 日后扶正时
-# 不换容器、不迁卷。区别是 115 那份绑死了 mongo:6.0，本文件不锁版本，
-# 供同大版本（7.0）的灾备机复用。
+# 目标：Mac 的 mongod 通过 tailnet 与主库复制，机器搬到任何网络都成立。
 #
-# 用法：docker compose -f docker-compose.yml -f docker-compose.secondary.yml up -d mongodb
+# 结构：
+#   - tailscale-mongo：Tailscale sidecar（kernel TUN），作为独立 tailnet 节点
+#   - mongodb：network_mode: service:tailscale-mongo，共享 sidecar 的 netns；
+#     mongod 直接监听在 sidecar 的 tailnet IP 上，无需端口发布。
+#
+# 用法（顺序不能反，见 vault §11）：
+#   1. docker compose -f docker-compose.yml -f docker-compose.secondary.yml up -d tailscale-mongo
+#   2. 读出 sidecar 的 tailnet IP，在 primary 上把 Mac 成员地址 rs.reconfig 成该 IP
+#   3. docker compose -f docker-compose.yml -f docker-compose.secondary.yml up -d mongodb
 #
 # 前置：
 #   1. infra/mongodb/keyfile —— 从 primary 拷贝，uid 999 / mode 400（gitignored）
-#   2. 在 primary 上 rs.add("192.168.3.5:27017")（初始同步会清空本机原有数据）
+#   2. Mac 上 /Users/shuyonglin/.config/quant/ts-mongo.env，内容 `TS_AUTHKEY=...`（600）
+#   3. sidecar 加入 tailnet 后，在 admin console 对该节点 Disable key expiry
+#   4. primary 的成员地址改为 `mongodb:27017`（Docker 服务名；见 vault §11）
 #
 # ⚠️ 不要在本机用裸 `docker compose up -d` 起 mongodb：那会退回 16GB / 6GB cache
 #    的主库配置。本文件的 mem_limit 按灾备机资源（Mac Docker VM 7.75GB）定。
+# ⚠️ 不要用裸 `docker compose up -d mongodb` 单独启动：先确保 sidecar 已 healthy，
+#    否则 mongod 自识别时 tailnet IP 还没就绪，会进入重启循环。
 
 services:
+  tailscale-mongo:
+    image: tailscale/tailscale:latest
+    container_name: tailscale-mongo
+    hostname: mac-mini-mongo
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_USERSPACE=false
+      - TS_ACCEPT_DNS=false
+      - TS_HOSTNAME=mac-mini-mongo
+      - TS_AUTH_ONCE=true
+    env_file:
+      # 凭据文件放在仓库外，600；不要把 key 写进 compose。
+      - /Users/shuyonglin/.config/quant/ts-mongo.env
+    volumes:
+      - tailscale_mongo_state:/var/lib/tailscale
+    healthcheck:
+      # 只有 tailnet IP 已经分配（已登录）才算 healthy；mongod 依赖这个条件启动。
+      test: ["CMD-SHELL", "tailscale ip -4 | grep -q '^100\\.'"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
+
   mongodb:
+    # 与 sidecar 共享 netns：mongod 的 27017 直接落在 tailnet IP 上，无需端口发布。
+    network_mode: "service:tailscale-mongo"
+    # 基础 compose 的 hostname 必须清掉：Docker 不允许 hostname 与
+    # network_mode: service:* 同时出现（2026-12-08 实测报 conflicting options）。
+    hostname: !reset
+    depends_on:
+      tailscale-mongo:
+        condition: service_healthy
+    # 基础 compose 声明了 ports/networks，network_mode 下必须清空。
+    ports: !override []
+    networks: !override []
+    # 注意：network_mode: service:* 下 Docker 禁止 extra_hosts（2026-12-08 实测
+    # conflicting options: custom host-to-IP mapping and the network mode）。
+    # 所以 primary 的 `mongodb` 解析放进 mac-hosts，用 bind mount 覆盖 /etc/hosts。
+
     # 勿用 !reset：Compose 5.x 上会丢挂载（115 踩过），!override 才生效。
     volumes: !override
       - mongodb7_data:/data/db
@@ -23,6 +75,8 @@ services:
       - ./mongodb/mongod-replica.conf:/etc/mongod.conf:ro   # 0.5GB cache / maxConn 100
       - ./mongodb/keyfile:/etc/mongodb-keyfile:ro
       - ./mongodb/mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro
+      # primary 成员地址 mongodb:27017 在 Mac 侧解析到主库 tailnet IP。
+      - ./mongodb/mac-hosts:/etc/hosts:ro
 
     mem_limit: 2048m
     mem_reservation: 512m
@@ -32,3 +86,7 @@ services:
       # Secondary 初次同步完成前没有本地用户（用户随数据从 primary 同步过来），
       # 用密码 ping 会被判失败并反复重启容器 —— 115 踩坑 §4.5，这里必须换成无认证 ping。
       test: ["CMD-SHELL", "mongosh --quiet --eval \"db.adminCommand('ping').ok\" || exit 1"]
+
+volumes:
+  tailscale_mongo_state:
+    driver: local
