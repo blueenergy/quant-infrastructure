@@ -695,11 +695,13 @@ main() {
     mapfile -t SCALE_FLAGS < <(build_scale_flags "${SERVICES[@]}")
     [ "${#SCALE_FLAGS[@]}" -gt 0 ] && log "Scale flags: ${SCALE_FLAGS[*]}"
     log "Target services: ${SERVICES[*]}"
+    # Pull before pre-hooks: a failed registry auth must not leave pre-hooks
+    # having removed the running containers (2026-12-09 / 2026-12-10 ACR IPv6).
+    log "Pulling images for: ${SERVICES[*]}"
+    "${COMPOSE[@]}" pull "${SERVICES[@]}"
     for svc in "${SERVICES[@]}"; do
       run_hook pre "$svc"
     done
-    log "Pulling images for: ${SERVICES[*]}"
-    "${COMPOSE[@]}" pull "${SERVICES[@]}"
     cleanup_created_shadow_containers "${SERVICES[@]}"
     log "Bringing up: ${SERVICES[*]}"
     # --no-deps so we never restart unrelated services during a targeted roll.
