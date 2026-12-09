@@ -21,3 +21,12 @@ services:
         limits:
           cpus: "4"
           memory: 12g
+
+  quant-web:
+    # WSL 是 networkingMode=mirrored；Windows Tailscale Funnel 监听
+    # 100.118.54.66:443（Funnel -> 127.0.0.1:3090，DSH 远程入口），
+    # 镜像进 WSL 后 Docker 连 127.0.0.1:443 也绑不上。
+    # 本地 HTTPS 改 8443，把 443 留给 Tailscale；115 不加载这个 overlay。
+    ports: !override
+      - "80:80"
+      - "8443:443"
