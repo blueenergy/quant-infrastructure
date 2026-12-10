@@ -324,6 +324,43 @@ services:
         max-size: "50m"
         max-file: "3"
 
+  # fm2 factor panel service. Uses the quant-factor-research image but the
+  # panel entrypoint, so the data product and the backtest worker share one
+  # release. It runs at 18:50 (deadline 19:20) and 23:55 (deadline 23:59)
+  # Asia/Shanghai and writes only ``fm2:{date}:{symbol}`` docs.
+  #
+  # No profile: a full local-stack deploy starts it. COMPOSE_HOST_PROFILE=115
+  # skips it through the allowlist (that host has no market-data sync).
+  quant-panel:
+    image: crpi-gv3f6mfcrw75qane.cn-hangzhou.personal.cr.aliyuncs.com/wukongquant/quant-factor-research:${QUANT_FACTOR_RESEARCH_IMAGE_TAG:-latest}
+    container_name: quant-panel
+    restart: unless-stopped
+    command: ["/app/start.panel.sh"]
+    env_file:
+      - env/common.env
+      - env/quant-scorer.env
+    environment:
+      - TZ=Asia/Shanghai
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./logs/quant-panel:/app/logs
+    networks:
+      - quant-net
+    deploy:
+      resources:
+        limits:
+          cpus: "${PANEL_CPU_LIMIT:-2}"
+          memory: "${PANEL_MEM_LIMIT:-4g}"
+        reservations:
+          cpus: "0"
+          memory: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
   # ML training queue worker (quant_ml). Uses the quant-model-trainer image, not
   # quant-scorer. Set MODEL_TRAINING_RUNTIME=external_k8s on hosts that run the
   # K8s Deployment so this profile is not started against the same queue.
