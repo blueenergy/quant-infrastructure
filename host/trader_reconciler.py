@@ -38,7 +38,7 @@ VERSIONS = REPO / "apps/versions.env"
 AUTOGEN_DIR = REPO / "apps/data/trader-autogen"
 DATA_DIR = REPO / "apps/data"
 LOG_DIR = REPO / "apps/logs"
-NOTIFY = Path("/home/shuyolin/notify_dingtalk.sh")
+NOTIFY = Path("/home/shuyolin/.agent-autoloop/scripts/notify_feishu_ops.sh")
 
 # Continuous auction windows; lunch break excluded.
 ALERT_WINDOWS = [((9, 40), (11, 30)), ((13, 5), (15, 0))]

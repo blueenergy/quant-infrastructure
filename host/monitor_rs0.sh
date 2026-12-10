@@ -73,6 +73,11 @@ send_dingtalk() {
   log "NOTIFY sent: $title"
 }
 
+# 2026-12-10: host scripts migrate to the Feishu ops bot; DingTalk fallback is in the notifier.
+send_dingtalk() {
+  NOTIFY_PREFIX="[Mongo rs0 监控] $SITE " /home/shuyolin/.agent-autoloop/scripts/notify_feishu_ops.sh "$1" "$2"
+}
+
 # ── 告警归因：把异常交给 agent-autoloop（只读诊断，失败不影响钉钉）──────
 emit_autoloop() {
   local title="$1" content="$2" bin="$HOME/.local/bin/agent-autoloop"
