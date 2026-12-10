@@ -34,7 +34,7 @@ BIG_COLLECTION=realtime_sector_strength
 
 LOG=/home/shuyolin/trading/logs/realtime_sync_115.log
 LOCK=/tmp/sync_realtime_to_115.lock
-NOTIFY=/home/shuyolin/notify_dingtalk.sh
+NOTIFY=/home/shuyolin/.agent-autoloop/scripts/notify_feishu_ops.sh
 
 mkdir -p "$(dirname "$LOG")"
 exec >>"$LOG" 2>&1

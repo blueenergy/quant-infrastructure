@@ -4,7 +4,7 @@
 set -euo pipefail
 
 LOG=/home/shuyolin/trading/logs/model_retrain_scheduler.log
-NOTIFY=/home/shuyolin/notify_dingtalk.sh
+NOTIFY=/home/shuyolin/.agent-autoloop/scripts/notify_feishu_ops.sh
 mkdir -p "$(dirname "$LOG")"
 
 if ! docker exec quant-api python -m services.model_retrain_scheduler >> "$LOG" 2>&1; then

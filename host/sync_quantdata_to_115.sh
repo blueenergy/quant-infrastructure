@@ -38,7 +38,7 @@ IDX_COLLECTION=index_prices
 
 LOG=/home/shuyolin/trading/logs/quantdata_sync_115.log
 LOCK=/tmp/sync_quantdata_to_115.lock
-NOTIFY=/home/shuyolin/notify_dingtalk.sh
+NOTIFY=/home/shuyolin/.agent-autoloop/scripts/notify_feishu_ops.sh
 
 mkdir -p "$(dirname "$LOG")"
 exec >>"$LOG" 2>&1

@@ -19,12 +19,12 @@ rc=$?
 } >> "$LOG"
 
 if [ "$rc" -ne 0 ]; then
-  NOTIFY_PREFIX="" /home/shuyolin/notify_dingtalk.sh \
+  NOTIFY_PREFIX="" /home/shuyolin/.agent-autoloop/scripts/notify_feishu_ops.sh \
     "每周分析质量评测失败" "rc=$rc，详见 logs/quality_eval.log" >/dev/null 2>&1
   exit 0
 fi
 
 summary=$(echo "$OUT" | grep '^== ' || true)
 if [ -n "$summary" ] && [ "${QUALITY_EVAL_NOTIFY:-1}" = "1" ]; then
-  NOTIFY_PREFIX="" /home/shuyolin/notify_dingtalk.sh "每周分析质量评测" "$summary" >/dev/null 2>&1
+  NOTIFY_PREFIX="" /home/shuyolin/.agent-autoloop/scripts/notify_feishu_ops.sh "每周分析质量评测" "$summary" >/dev/null 2>&1
 fi

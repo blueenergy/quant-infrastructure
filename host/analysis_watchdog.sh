@@ -1,7 +1,7 @@
 #!/bin/bash
 # Analysis-task watchdog wrapper.
 # Runs the Python watchdog inside quant-api (has pymongo + env), then sends
-# the alert from the host via notify_dingtalk.sh.
+# the alert from the host via notify_feishu_ops.sh.
 # Cron: */10 * * * * bash .../analysis_watchdog.sh >> .../logs/analysis_watchdog.log 2>&1
 set -u
 
@@ -26,5 +26,5 @@ echo "$out"
 
 if [ "${WATCHDOG_NOTIFY:-1}" = "1" ] && [[ " $* " != *" --dry-run "* ]]; then
   # Production alerts should not carry the "[Claude]" prefix.
-  NOTIFY_PREFIX="" /home/shuyolin/notify_dingtalk.sh "分析任务看门狗" "$out"
+  NOTIFY_PREFIX="" /home/shuyolin/.agent-autoloop/scripts/notify_feishu_ops.sh "分析任务看门狗" "$out"
 fi
