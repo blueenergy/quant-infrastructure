@@ -151,11 +151,12 @@ echo "== expand / filter services"
 if with_env "" "" '
   SERVICES=(quant-api)
   expand_mcp_services
-  [ "${#SERVICES[@]}" -eq 3 ]
+  [ "${#SERVICES[@]}" -eq 4 ]
   [ "${SERVICES[1]}" = "quant-mcp-read" ]
   [ "${SERVICES[2]}" = "quant-mcp-actions" ]
+  [ "${SERVICES[3]}" = "quant-mcp-research" ]
 '; then
-  pass "non-115 quant-api roll also includes both MCP services"
+  pass "non-115 quant-api roll also includes all MCP services"
 else
   fail "expand quant-api"
 fi
@@ -182,7 +183,7 @@ else
 fi
 
 if with_env "115" "" '
-  SERVICES=(quant-api quant-mcp-read quant-mcp-actions quant-scheduler)
+  SERVICES=(quant-api quant-mcp-read quant-mcp-actions quant-mcp-research quant-scheduler)
   filter_mcp_services_on_115
   [ "${#SERVICES[@]}" -eq 2 ]
   [ "${SERVICES[0]}" = "quant-api" ]

@@ -126,14 +126,16 @@ cp -n .env.example .env   # first time; edit secrets
 
 ## MCP servers
 
-`quant-mcp-read` (port 3002) and `quant-mcp-actions` (port 3003) share the
-`quant-api` image and sit behind Compose profile `mcp`.
+`quant-mcp-read` (port 3002), `quant-mcp-actions` (port 3003) and
+`quant-mcp-research` (port 3004) share the `quant-api` image and sit behind
+Compose profile `mcp`. The research instance mounts only the DSH prepare/submit
+surface; DSH tenants cannot reach 3003.
 
 `deploy.sh` **enables `mcp` by default** on every host except
 `COMPOSE_HOST_PROFILE=115` (8GB RAM + Mongo Primary). On 115 the profile is
 stripped even if `COMPOSE_PROFILES` lists `mcp`, and leftover MCP containers
 are stopped. A targeted `quant-api` / `quant-scheduler` deploy on a non-115
-host also rolls both MCP containers so they stay on `QUANT_API_IMAGE_TAG`.
+host also rolls all three MCP containers so they stay on `QUANT_API_IMAGE_TAG`.
 
 Local `docker-compose.dev.yml` starts MCP without a profile (full-stack `up`
 already includes them).

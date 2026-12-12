@@ -85,6 +85,43 @@ services:
         max-size: "50m"
         max-file: "3"
 
+  # [MIGRATED] DSH research actions server. Only the narrow prepare/submit
+  # surface is mounted here; read tools stay on quant-mcp-read (3002) and the
+  # broad actions surface stays on quant-mcp-actions (3003), which DSH tenants
+  # cannot reach at the host firewall.
+  quant-mcp-research:
+    image: crpi-gv3f6mfcrw75qane.cn-hangzhou.personal.cr.aliyuncs.com/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
+    container_name: quant-mcp-research
+    restart: unless-stopped
+    profiles: ["mcp"]
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "3004", "--workers", "1", "--log-level", "info"]
+    env_file:
+      - env/common.env
+      - env/quant-api.env
+    environment:
+      TZ: Asia/Shanghai
+      ENABLE_EMBEDDED_SCHEDULER: "false"
+      ENABLE_MCP_SERVER: "true"
+      MCP_SERVER_MODE: research
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "3004:3004"
+    volumes:
+      - ./logs/quant-api:/app/logs
+    networks:
+      - quant-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:3004/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
   # [MIGRATED] MCP actions server. Same "mcp" profile gate as quant-mcp-read.
   quant-mcp-actions:
     image: crpi-gv3f6mfcrw75qane.cn-hangzhou.personal.cr.aliyuncs.com/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
