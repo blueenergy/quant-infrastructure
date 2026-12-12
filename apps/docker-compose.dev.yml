@@ -89,6 +89,46 @@ services:
         max-size: "50m"
         max-file: "3"
 
+  # DSH 研究动作 MCP：只挂 prepare/submit 两个窄工具。
+  quant-mcp-research:
+    build:
+      context: ../../quantFinance
+      dockerfile: Dockerfile.backend
+    container_name: quant-mcp-research
+    command: [ "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "3004", "--workers", "1", "--log-level", "info" ]
+    ports:
+      - "3004:3004"
+    env_file:
+      - path: ../../quantFinance/.env
+        required: false
+    environment:
+      - MONGO_URI=${DOCKER_MONGO_URI:-mongodb://quant-mongodb:27017/}
+      - DB_NAME=${MONGO_DB}
+      - ANALYZER_DB_NAME=${ANALYZER_DB_NAME:-quant_analyzer}
+      - REALTIME_DB_NAME=${REALTIME_DB_NAME:-quant_realtime}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
+      - TZ=Asia/Shanghai
+      - HERMES_QUANT_INTERNAL_KEY=${HERMES_QUANT_INTERNAL_KEY:-}
+      - ENABLE_EMBEDDED_SCHEDULER=false
+      - ENABLE_MCP_SERVER=true
+      - MCP_SERVER_MODE=research
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - quant-network
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:3004/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
   # 动作 MCP 服务：提交分析任务、登录、自选股增删等有副作用操作。
   # 保持单 worker，避免 Streamable HTTP session 跨 worker 丢失。
   quant-mcp-actions:

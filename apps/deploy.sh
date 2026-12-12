@@ -28,7 +28,8 @@
 #                    prune. 2026-10-16: this host filled to 100%, every deploy
 #                    died at `git fetch`, and the only signal was a green log)
 #
-# MCP (quant-mcp-read / quant-mcp-actions) uses Compose profile `mcp`.
+# MCP (quant-mcp-read / quant-mcp-actions / quant-mcp-research) uses Compose
+# profile `mcp`.
 # deploy.sh enables it by default except COMPOSE_HOST_PROFILE=115.
 # ============================================================================
 set -euo pipefail
@@ -103,7 +104,7 @@ _csv_without_profile() {
 
 _is_mcp_service() {
   case "$1" in
-    quant-mcp-read|quant-mcp-actions) return 0 ;;
+    quant-mcp-read|quant-mcp-actions|quant-mcp-research) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -150,12 +151,13 @@ expand_mcp_services() {
   local wants_mcp=0 svc
   for svc in "${SERVICES[@]}"; do
     case "$svc" in
-      quant-api|quant-scheduler|quant-mcp-read|quant-mcp-actions) wants_mcp=1 ;;
+      quant-api|quant-scheduler|quant-mcp-read|quant-mcp-actions|quant-mcp-research) wants_mcp=1 ;;
     esac
   done
   [ "$wants_mcp" = 1 ] || return 0
   _append_service_if_missing quant-mcp-read
   _append_service_if_missing quant-mcp-actions
+  _append_service_if_missing quant-mcp-research
 }
 
 # The quant-api pre-hook removes quant-scheduler together with quant-api so a
@@ -190,8 +192,8 @@ filter_mcp_services_on_115() {
 stop_mcp_on_115() {
   _host_is_115 || return 0
   log "COMPOSE_HOST_PROFILE=115: ensuring MCP containers are stopped"
-  "${COMPOSE[@]}" --profile mcp stop quant-mcp-read quant-mcp-actions 2>/dev/null || true
-  "${COMPOSE[@]}" --profile mcp rm -f quant-mcp-read quant-mcp-actions 2>/dev/null || true
+  "${COMPOSE[@]}" --profile mcp stop quant-mcp-read quant-mcp-actions quant-mcp-research 2>/dev/null || true
+  "${COMPOSE[@]}" --profile mcp rm -f quant-mcp-read quant-mcp-actions quant-mcp-research 2>/dev/null || true
 }
 
 # 115 no longer serves the public web: on 2026-12-08 www.example.com moved

@@ -7,6 +7,6 @@ set -euo pipefail
 # migration.
 docker network inspect quant-network >/dev/null 2>&1 || docker network create quant-network
 
-for container in quant-api quant-mcp-read quant-mcp-actions; do
+for container in quant-api quant-mcp-read quant-mcp-actions quant-mcp-research; do
   docker network connect quant-network "$container" 2>/dev/null || true
 done

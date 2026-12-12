@@ -40,9 +40,9 @@ run_index_tool 600 python tools/check_and_fix_indexes.py --apply \
 # First compose-managed rollout must remove any legacy docker-run containers
 # with the same names; otherwise docker compose cannot create container_name
 # targets. Stopping MCP here is intentional: deploy.sh expands a non-115
-# quant-api roll to also `up` quant-mcp-read / quant-mcp-actions; on 115 those
-# services are filtered out so they stay down.
-for container in quant-mcp-actions quant-mcp-read quant-mcp quant-scheduler quant-api; do
+# quant-api roll to also `up` quant-mcp-read / quant-mcp-actions /
+# quant-mcp-research; on 115 those services are filtered out so they stay down.
+for container in quant-mcp-actions quant-mcp-read quant-mcp-research quant-mcp quant-scheduler quant-api; do
   log "Removing legacy/existing container if present: $container"
   timeout 30 docker stop -t 20 "$container" 2>/dev/null || true
   timeout 30 docker rm "$container" 2>/dev/null || true
