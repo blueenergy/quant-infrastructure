@@ -32,6 +32,7 @@ set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TRADING_ROOT=${TRADING_ROOT:-/home/shuyolin/trading}
+VERSIONS_ENV=${VERSIONS_ENV:-$SCRIPT_DIR/../apps/versions.env}
 ACR_REGISTRY=${ACR_REGISTRY:-crpi-gv3f6mfcrw75qane.cn-hangzhou.personal.cr.aliyuncs.com}
 MAIN_BRANCH=${MAIN_BRANCH:-main}
 LOCK=/tmp/mirror_to_acr.lock
@@ -114,6 +115,40 @@ resolve_tags() {
       done
 }
 
+# The tag the current deployment actually uses, per app repo directory. Read
+# from apps/versions.env, which the release job rewrites on every deploy.
+# Mirroring this first means the image a rollout is about to pull is already
+# on ACR, instead of it waiting behind a backlog of tags nobody deploys.
+# Measured 2026-12-12: a cross-border pull of an unreferenced tag ran 51
+# minutes at ~125 KB/s and starved the rollout of the tag it was waiting for.
+#
+# versions.env variable | app repo directory (matches IMAGE_MAP)
+VERSIONS_TAG_MAP=(
+  "QUANT_SCORER_IMAGE_TAG|quant-scorer"
+  "QUANT_API_IMAGE_TAG|quantFinance"
+  "QUANT_DASHBOARD_IMAGE_TAG|quantFinance-dashboard"
+  "QUANT_ANALYZER_IMAGE_TAG|quantAnalyzer"
+  "QUANT_DATA_ENGINE_IMAGE_TAG|quant-data-engine"
+  "QUANT_STRATEGY_MANAGER_IMAGE_TAG|quant-strategy-manager"
+  "BACKTEST_WORKER_IMAGE_TAG|backtest-worker"
+  "QUANT_MODEL_TRAINER_IMAGE_TAG|quant-model-platform"
+  "QUANT_TRADER_IMAGE_TAG|quantTrader"
+)
+
+resolve_needed_tag() {
+  local app_dir="$1" entry var dir tag
+  for entry in "${VERSIONS_TAG_MAP[@]}"; do
+    IFS='|' read -r var dir <<<"$entry"
+    [ "$dir" = "$app_dir" ] || continue
+    [ -f "$VERSIONS_ENV" ] || return 0
+    tag=$(sed -n "s/^${var}=//p" "$VERSIONS_ENV" | head -1 | tr -d '"' | tr -d "'" | tr -d '[:space:]')
+    [ -n "$tag" ] || return 0
+    printf '%s\n' "$tag"
+    return 0
+  done
+  return 0
+}
+
 mirror_tag() {
   local acr_repo="$1" ghcr_image="$2" tag="$3"
   local acr_image="$ACR_REGISTRY/$acr_repo" src dst
@@ -162,12 +197,27 @@ mirror_tag() {
 
 mirror_repo() {
   local acr_repo="$1" ghcr_image="$2" app_dir="$3" tag="${4:-}"
-  local -a tags=() rc=0 t
+  local -a tags=() rc=0 t needed
+  local seen=" "
 
   if [ -n "$tag" ]; then
     tags=("$tag")
   else
-    mapfile -t tags < <(resolve_tags "$app_dir")
+    # The tag the current deployment references comes first: a rollout waiting
+    # on it should not queue behind tags nobody deploys.
+    needed=$(resolve_needed_tag "$app_dir")
+    if [ -n "$needed" ]; then
+      tags+=("$needed")
+      seen="$seen$needed "
+    fi
+    mapfile -t recent < <(resolve_tags "$app_dir")
+    for t in "${recent[@]}"; do
+      case "$seen" in
+        *" $t "*) continue ;;
+      esac
+      tags+=("$t")
+      seen="$seen$t "
+    done
     if [ "${#tags[@]}" = 0 ]; then
       log "  x could not resolve a tag for $app_dir"
       return 1
