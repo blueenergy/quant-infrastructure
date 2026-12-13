@@ -68,6 +68,7 @@ server {
 
     root /usr/share/nginx/html;
     index index.html;
+    charset utf-8;
     client_max_body_size 10m;
     resolver 127.0.0.11 ipv6=off valid=10s;
     resolver_timeout 5s;
@@ -98,6 +99,16 @@ server {
     location /ws { return 404; }
 
     # ── 静态前端 ────────────────────────────────────────────────────────
+    # 公开研究档案：纯静态文件，未知路径 404，不回落到 SPA。
+    location /articles/ {
+        try_files $uri $uri/ =404;
+        add_header Cache-Control "no-cache";
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
     location / {
         try_files $uri $uri/ /index.html;
         add_header Cache-Control "no-cache, no-store, must-revalidate";
