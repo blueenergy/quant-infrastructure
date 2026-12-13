@@ -28,6 +28,8 @@ LOCK="${LOCK:-/tmp/quant-web-update.lock}"
 TEMPLATE="${TEMPLATE:-/root/quant-web-backup/quant-web-115-hardened.conf.template}"
 CERT_DIR="${CERT_DIR:-/etc/nginx/cert}"
 ACME_DIR="${ACME_DIR:-/root/quant-web/acme}"
+CONTENT_DIR="${CONTENT_DIR:-/root/quant-web/content}"
+LIVE_DIR="${LIVE_DIR:-$CONTENT_DIR/live}"
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
 
@@ -78,6 +80,10 @@ if [ ! -f "$TEMPLATE" ]; then
   log "refusing to deploy: missing nginx template ${TEMPLATE}"
   exit 1
 fi
+mkdir -p "$LIVE_DIR"
+if [ ! -f "${LIVE_DIR}/index.html" ]; then
+  log "warning: ${LIVE_DIR}/index.html missing; run pull-content.sh before the content lane can serve articles"
+fi
 if [ ! -d "$ACME_DIR" ]; then
   log "refusing to deploy: missing ACME webroot ${ACME_DIR}"
   exit 1
@@ -97,6 +103,7 @@ run_container() {
     -p 80:80 -p 443:443 \
     -v "${CERT_DIR}:/etc/nginx/cert:ro" \
     -v "${ACME_DIR}:/var/www/acme:ro" \
+    -v "${LIVE_DIR}:/usr/share/nginx/html/articles:ro" \
     -v "${TEMPLATE}:/etc/nginx/templates/default.conf.template:ro" \
     -v "${TEMPLATE}:/etc/nginx/templates/http.conf.template:ro" \
     -e BACKEND_URL=http://100.64.0.66:3001 \
