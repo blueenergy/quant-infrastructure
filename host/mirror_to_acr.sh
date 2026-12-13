@@ -50,6 +50,11 @@ RECENT_TAGS=${RECENT_TAGS:-3}
 # the old 2400s cap died one breath short of finishing. The retry below then
 # resumes the blobs from the containerd content store (40 min partial → 6 min).
 PULL_TIMEOUT=${PULL_TIMEOUT:-3600}
+# How many repos to mirror at once. One slow cross-border pull no longer holds
+# up the others; set to 1 for the old serial behaviour.
+MAX_PARALLEL_REPOS=${MAX_PARALLEL_REPOS:-4}
+# How long to wait between checks that a pushed tag became readable on ACR.
+PUSH_VERIFY_RETRY_DELAY=${PUSH_VERIFY_RETRY_DELAY:-3}
 PULL_RETRY_TIMEOUT=${PULL_RETRY_TIMEOUT:-1800}
 PUSH_TIMEOUT=${PUSH_TIMEOUT:-900}
 
@@ -186,7 +191,19 @@ mirror_tag() {
     return 1
   fi
   # Verify at the destination — a push that reports success is not proof.
-  if ! tag_exists "$dst"; then
+  # ACR indexes a freshly pushed tag with a delay, so an immediate read can
+  # fail even though the tag is there (2026-12-13: 2 of 1044 rounds reported
+  # a false failure; the next round found the tag). Retry briefly before
+  # calling it a failure.
+  local verify_ok=0 attempt
+  for attempt in 1 2 3 4 5; do
+    if tag_exists "$dst"; then
+      verify_ok=1
+      break
+    fi
+    sleep "$PUSH_VERIFY_RETRY_DELAY"
+  done
+  if [ "$verify_ok" != 1 ]; then
     log "  x push reported success but $dst is not readable on ACR"
     return 1
   fi
@@ -234,6 +251,9 @@ main() {
   local want_key="${1:-}" want_tag="${2:-}"
   local entry acr_repo ghcr_image app_dir key
   local n_ok=0 n_fail=0 matched=0 rc=0
+  local -a pids=()
+  local result_dir
+  result_dir=$(mktemp -d)
 
   log "=== mirror start${want_key:+ (only $want_key)} ==="
 
@@ -246,13 +266,39 @@ main() {
     fi
     matched=$((matched + 1))
     log "-> $key"
-    if mirror_repo "$acr_repo" "$ghcr_image" "$app_dir" "$want_tag"; then
+    # Repos are mirrored concurrently: a cross-border pull of one image used
+    # to block the other nine for the whole timeout (2026-12-12: a pull ran
+    # 13+ minutes and three scheduled rounds were locked out behind it).
+    (
+      if mirror_repo "$acr_repo" "$ghcr_image" "$app_dir" "$want_tag"; then
+        echo 0 > "$result_dir/$key.rc"
+      else
+        echo 1 > "$result_dir/$key.rc"
+      fi
+    ) &
+    pids+=("$!")
+    if [ "${#pids[@]}" -ge "$MAX_PARALLEL_REPOS" ]; then
+      wait "${pids[0]}" 2>/dev/null || true
+      pids=("${pids[@]:1}")
+    fi
+  done
+
+  for pid in "${pids[@]:-}"; do
+    [ -n "$pid" ] && wait "$pid" 2>/dev/null || true
+  done
+
+  for entry in "${IMAGE_MAP[@]}"; do
+    IFS='|' read -r acr_repo ghcr_image app_dir <<<"$entry"
+    key="${acr_repo##*/}"
+    [ -f "$result_dir/$key.rc" ] || continue
+    if [ "$(cat "$result_dir/$key.rc")" = "0" ]; then
       n_ok=$((n_ok + 1))
     else
       n_fail=$((n_fail + 1))
       rc=1
     fi
   done
+  rm -rf "$result_dir"
 
   if [ "$matched" = 0 ]; then
     log "x '$want_key' is not in IMAGE_MAP"
