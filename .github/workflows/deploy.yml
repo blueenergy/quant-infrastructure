@@ -8,11 +8,10 @@ name: Deploy app stack
 # only do continuous DELIVERY (build + push image), then bump versions.env and
 # notify this workflow; deployment happens here.
 #
-# Two delivery paths hang off versions.env: the Compose services roll out over
-# SSH in the deploy job, and the K8s workers roll out through Argo CD, which
-# watches the kustomize overlay. The sync-overlay job regenerates that overlay
-# from versions.env and commits it, so an app CI tag bump reaches both without
-# a manual step.
+# Two delivery paths hang off versions.env: the K8s workers roll out through
+# Argo CD, which watches the kustomize overlay (the sync-overlay job keeps it
+# current), and the Compose services used to roll out over SSH. The SSH
+# rollout is retired by default since 2026-12-14 — see the `deploy` job gate.
 #
 # Triggers:
 #   - repository_dispatch (event_type: deploy): sent by app repos after they
@@ -26,6 +25,7 @@ name: Deploy app stack
 #   DATA_CONTRACT_WEBHOOK_URL, DATA_CONTRACT_WEBHOOK_SECRET
 # Optional repo variable:
 #   INFRA_REMOTE_DIR (default: ~/trading/quant-infrastructure)
+#   VOLC_SSH_DEPLOY_ENABLED ('true' re-enables the retired VOLC SSH rollout)
 # ============================================================================
 
 on:
@@ -127,8 +127,17 @@ jobs:
 
   deploy:
     name: Deploy to production
-    # Only the event types that should actually roll out.
-    if: github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch'
+    # VOLC SSH rollout is retired (2026-12-14): the compose app stack no longer
+    # runs on a VOLC host. The old target (115.190.172.95) went offline on
+    # 2026-12-12, while 115.190.254.11 only serves the standalone public
+    # quant-web (pulled by scripts/update_public_web_254.sh) and has a 3.8G
+    # memory budget. Heavy services run on the local WSL compose host and on
+    # K8s (Argo CD), so every dispatch was failing on SSH timeouts.
+    #
+    # The job stays defined for a deliberate one-off rollout: set the repo
+    # variable VOLC_SSH_DEPLOY_ENABLED=true (and point VOLC_HOST at a live
+    # compose host) before dispatching.
+    if: ${{ (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch') && vars.VOLC_SSH_DEPLOY_ENABLED == 'true' }}
     needs: [validate, sync-overlay]
     runs-on: ubuntu-latest
     # Threshold alerts the host raised during the rollout (disk %, a prune that
