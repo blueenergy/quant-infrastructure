@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """一次性查看本机 LLM 额度：Ark key 池（ccp）+ MiniMax Token Plan（ccm）
-+ 百炼 Token Plan（ccb）。
++ 百炼 Token Plan（ccb）+ 七牛云 AI 推理（ccn2）。
 
 用法:
     llm-status              # 全部查
     llm-status --ark        # 只看 Ark key 池
     llm-status --minimax    # 只看 MiniMax Token Plan
     llm-status --bailian    # 只看百炼 Token Plan
+    llm-status --ccn2       # 只看七牛云 AI 推理（新账号 ccn2 / 旧账号 ccn）
     llm-status --raw        # 原始 JSON
 
 退出码: 0 查询都成功 / 1 至少一块查询失败（配置缺失也算失败）。
-        百炼返回 hasQuotaData=false 视为「套餐异常」提示，不算查询失败。
+        百炼返回 hasQuotaData=false 视为「套餐异常」提示，不算查询失败；
+        七牛账号被封或额度见底同样只提示、不算查询失败（能查到状态就算查到）。
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
 import unicodedata
 import urllib.error
 import urllib.request
@@ -32,6 +35,11 @@ ARK_STATUS_URL = "http://127.0.0.1:8787/status"
 MINIMAX_PROFILE = pathlib.Path.home() / ".claude/profiles" / "minimax.json"
 MINIMAX_URL = "https://api.minimax.io/v1/token_plan/remains"
 BAILIAN_CMD = ("bl", "usage", "token-plan", "--output", "json")
+QNAIGC_PROFILE = pathlib.Path.home() / ".claude/profiles/qnaigc2.json"
+QNAIGC_OLD_PROFILE = pathlib.Path.home() / ".claude/profiles/qnaigc.json"
+QNAIGC_URL = "https://api.qnaigc.com/v1/messages"
+# 缓存探针前缀：约 450 token。上游按 64 token 块命中，够短不费额度、够长测得出来。
+QNAIGC_CACHE_PREFIX = "qnaigc cache probe " + "alpha beta gamma delta epsilon " * 60
 
 
 # --------------------------------------------------------------------------
@@ -174,6 +182,129 @@ def fetch_bailian() -> tuple[dict | None, str | None]:
     return data, None
 
 
+def qnaigc_call(
+    token: str, model: str, prompt: str, max_tokens: int = 8, timeout: float = 30
+) -> tuple[int, dict | None, str, float]:
+    """打一次七牛 /v1/messages。
+
+    返回 (http_code, 解析后的 json 或 None, 原始错误文本, 耗时秒)。
+    """
+    payload = {
+        "model": model,
+        "max_tokens": max_tokens,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    request = urllib.request.Request(
+        QNAIGC_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "x-api-key": token,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        },
+        method="POST",
+    )
+    started = time.perf_counter()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = json.loads(response.read().decode("utf-8"))
+            return 200, data, "", time.perf_counter() - started
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")
+        try:
+            data = json.loads(body)
+        except json.JSONDecodeError:
+            data = None
+        return exc.code, data, body[:200], time.perf_counter() - started
+    except urllib.error.URLError as exc:
+        return 0, None, f"连接失败: {exc.reason}", time.perf_counter() - started
+    except TimeoutError:
+        return 0, None, "请求超时", time.perf_counter() - started
+
+
+def classify_qnaigc(code: int, data: dict | None, raw: str) -> str:
+    """把七牛的 HTTP 错误翻译成人话（七牛的 429 有两种，含义完全不同）。"""
+    message = ""
+    if isinstance(data, dict):
+        error = data.get("error") or {}
+        message = str(error.get("message") or "")
+    if not message:
+        message = (raw or "")[:120]
+    if code == 200:
+        return "可用"
+    if code == 403:
+        if "suspend" in message or "banned" in message:
+            return "账号封禁 (account_banned)"
+        return f"403 鉴权失败: {message}"
+    if code == 429:
+        if "TPD" in message:
+            return "TPD 日额度见底（北京时间 00:00 重置）"
+        if "RPM" in message:
+            return "RPM 限流（约 5~6 请求/分钟）"
+        return f"429: {message}"
+    if code == 400:
+        return f"400 请求被拒: {message}"
+    if code == 401:
+        return "401 鉴权失败（key 不对或已失效）"
+    if code == 0:
+        return message
+    return f"HTTP {code}: {message}"
+
+
+def fetch_qnaigc() -> tuple[dict | None, str | None]:
+    """查七牛云 ccn2：账号可用性 + 配置模型的 prompt cache 是否生效 + 旧账号状态。
+
+    七牛没有 usage/quota 接口（/v1/usage、/v1/quota 都 404），只能实际发请求试探：
+    错误码能区分 TPD 日额度 / RPM 限流 / 账号封禁。
+    """
+    profile, error = read_json(QNAIGC_PROFILE)
+    if error:
+        return None, error
+    env = profile.get("env") or {}
+    token = str(env.get("ANTHROPIC_AUTH_TOKEN") or "").strip()
+    if not token:
+        return None, f"{QNAIGC_PROFILE} 里没有 ANTHROPIC_AUTH_TOKEN"
+    model = str(env.get("ANTHROPIC_MODEL") or "").strip()
+    if not model:
+        return None, f"{QNAIGC_PROFILE} 里没有 ANTHROPIC_MODEL"
+
+    result: dict[str, object] = {"model": model}
+
+    # 第 1 次：既探账号可用性，也给缓存探针「预热」一次前缀
+    code, data, raw, latency = qnaigc_call(token, model, QNAIGC_CACHE_PREFIX)
+    result["probe_code"] = code
+    result["status"] = classify_qnaigc(code, data, raw)
+    result["healthy"] = code == 200
+    if code == 200:
+        result["latency"] = round(latency, 2)
+        # 第 2 次：同一前缀，看 cache_read 有没有命中
+        code2, data2, raw2, _ = qnaigc_call(token, model, QNAIGC_CACHE_PREFIX)
+        if code2 != 200:
+            result["cache"] = f"未测（{classify_qnaigc(code2, data2, raw2)}）"
+        else:
+            usage = (data2 or {}).get("usage") or {}
+            result["cache"] = usage.get("cache_read_input_tokens") or 0
+            result["cache_fresh"] = usage.get("input_tokens") or 0
+
+    # 旧账号 ccn：封禁中，看有没有解封
+    old_profile, old_error = read_json(QNAIGC_OLD_PROFILE)
+    if old_error:
+        result["old"] = old_error
+    else:
+        old_env = old_profile.get("env") or {}
+        old_token = str(old_env.get("ANTHROPIC_AUTH_TOKEN") or "").strip()
+        old_model = str(old_env.get("ANTHROPIC_MODEL") or "").strip()
+        if not old_token:
+            result["old"] = f"{QNAIGC_OLD_PROFILE} 里没有 ANTHROPIC_AUTH_TOKEN"
+        else:
+            old_code, old_data, old_raw, _ = qnaigc_call(
+                old_token, old_model or model, "hi", max_tokens=4
+            )
+            result["old_code"] = old_code
+            result["old"] = classify_qnaigc(old_code, old_data, old_raw)
+    return result, None
+
+
 # --------------------------------------------------------------------------
 # 输出
 # --------------------------------------------------------------------------
@@ -303,24 +434,66 @@ def render_bailian(data: dict) -> None:
     print_table(["窗口", "剩余", "重置时间", "倒计时"], rows)
 
 
+def render_qnaigc(data: dict) -> None:
+    now = dt.datetime.now()
+    print(f"== 七牛云 AI 推理 (ccn2) ==  api.qnaigc.com  now: {now:%Y-%m-%d %H:%M:%S}")
+    print()
+
+    status = str(data.get("status", "-"))
+    latency = data.get("latency")
+    status_text = f"{status}（{latency}s）" if latency else status
+
+    cache = data.get("cache")
+    if isinstance(cache, int):
+        fresh = data.get("cache_fresh") or 0
+        cache_value = f"cache_read={cache:,} / 新增={fresh:,}"
+        cache_state = "生效 ✓" if cache > 0 else "未生效 ✗（每轮全价）"
+    else:
+        cache_value = str(cache or "-")
+        cache_state = "-"
+
+    rows = [
+        ["账号", "新账号 ccn2 (qnaigc2.json)", status_text],
+        ["模型", str(data.get("model", "-")), "-"],
+        ["缓存", cache_value, cache_state],
+        ["旧账号", "ccn (qnaigc.json)", str(data.get("old", "-"))],
+    ]
+    print_table(["项", "值", "状态"], rows)
+    print()
+    print("提示:")
+    print("  - TPD 日额度按北京时间 00:00 重置；撞到是 429 UID rate limit reached for TPD")
+    print("  - RPM 上限约 5~6 请求/分钟；撞到是 429 rate limit reached for RPM")
+    print("  - 无缓存的模型（deepseek-v4-flash / v4-pro）每轮按整个上下文全价，别用")
+    print("  - 本次检查发 3 个请求，会占 RPM 配额")
+
+
 PROVIDERS = (
     ("ark", "Ark key 池", fetch_ark, render_ark),
     ("minimax", "MiniMax Token Plan", fetch_minimax, render_minimax),
     ("bailian", "百炼 Token Plan", fetch_bailian, render_bailian),
+    ("ccn2", "七牛云 AI 推理 (ccn2)", fetch_qnaigc, render_qnaigc),
 )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="查看本机 LLM 额度：Ark key 池 + MiniMax Token Plan + 百炼 Token Plan"
+        description="查看本机 LLM 额度：Ark key 池 + MiniMax Token Plan + 百炼 Token Plan + 七牛云 AI 推理"
     )
     parser.add_argument("--ark", action="store_true", help="只看 Ark key 池")
     parser.add_argument("--minimax", action="store_true", help="只看 MiniMax Token Plan")
     parser.add_argument("--bailian", action="store_true", help="只看百炼 Token Plan")
+    parser.add_argument(
+        "--ccn2", "--qnaigc", action="store_true", help="只看七牛云 AI 推理（ccn2）"
+    )
     parser.add_argument("--raw", action="store_true", help="输出原始 JSON")
     args = parser.parse_args()
 
-    selected = {"ark": args.ark, "minimax": args.minimax, "bailian": args.bailian}
+    selected = {
+        "ark": args.ark,
+        "minimax": args.minimax,
+        "bailian": args.bailian,
+        "ccn2": args.ccn2,
+    }
     if not any(selected.values()):
         selected = {key: True for key in selected}
 
