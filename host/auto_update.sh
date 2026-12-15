@@ -7,6 +7,17 @@
 # republished `mongo:7.0` tag recreated the database during an unrelated app
 # release (11 times since 2026-08-21).  See
 # llm-wiki projects/trading/ops/mongo-floating-tag-recreate-20261120.md.
+#
+# 2026-12-15: what decides an app roll is no longer "did versions.env change
+# since the last run" but "is the running container still carrying the image
+# the tag points at".  The diff-based question missed the case that matters:
+# the image was pulled but the deploy failed, so the service kept running the
+# old tag while versions.env already had the new one -- every later run saw no
+# diff and nothing ever rolled it again (2026-12-15: quant-scorer sat on the
+# old image for 10 hours, and the drift was invisible in the log).
+#
+# The drift check is also what makes it safe to stop exiting early when git
+# has nothing new: "no git change" no longer means "nothing to do".
 REPO=/home/shuyolin/trading/quant-infrastructure
 LOG=$REPO/auto_update.log
 LOCK=/tmp/auto_update.lock
@@ -27,48 +38,58 @@ git fetch origin 2>>"$LOG"
 LOCAL=$(git rev-parse HEAD 2>/dev/null)
 REMOTE=$(git rev-parse "origin/$(git branch --show-current)" 2>/dev/null)
 
-if [ -z "$REMOTE" ] || [ "$LOCAL" = "$REMOTE" ]; then
-  log "No changes"
-  exit 0
-fi
-
-BEFORE=$(git rev-parse HEAD 2>/dev/null)
-log "New commit, pulling..."
-# Redirect order matters: `>> "$LOG" 2>&1` sends BOTH streams to the log.
-# Written the other way round (`2>&1 >> "$LOG"`), stderr binds to the original
-# stdout first and the real git error never reaches the log -- cron has no
-# redirection either, so a failed pull left no trace of why (2026-10-07).
-if ! git pull >>"$LOG" 2>&1; then
-  log "ERROR: git pull failed — deploy skipped"
-  exit 1
-fi
-AFTER=$(git rev-parse HEAD 2>/dev/null)
-CHANGED=$(git diff --name-only "$BEFORE" "$AFTER" 2>/dev/null || true)
-log "Changed paths: $(printf '%s\n' "$CHANGED" | sed '/^$/d' | tr '\n' ' ')"
-
+CHANGED=""
 RUN_INFRA=0
 RUN_APPS=0
-if printf '%s\n' "$CHANGED" | grep -q '^infra/'; then RUN_INFRA=1; fi
-if printf '%s\n' "$CHANGED" | grep -q '^apps/'; then RUN_APPS=1; fi
-
-if [ "$RUN_INFRA" -eq 0 ] && [ "$RUN_APPS" -eq 0 ]; then
-  log "No apps/infra changes — nothing to deploy"
-  exit 0
+if [ -n "$REMOTE" ] && [ "$LOCAL" != "$REMOTE" ]; then
+  BEFORE=$(git rev-parse HEAD 2>/dev/null)
+  log "New commit, pulling..."
+  # Redirect order matters: `>> "$LOG" 2>&1` sends BOTH streams to the log.
+  # Written the other way round (`2>&1 >> "$LOG"`), stderr binds to the original
+  # stdout first and the real git error never reaches the log -- cron has no
+  # redirection either, so a failed pull left no trace of why (2026-10-07).
+  #
+  # A failed pull does not stop the run: the drift check below still runs, and
+  # it is the only thing that can unstick a service whose deploy failed.
+  if ! git pull >>"$LOG" 2>&1; then
+    log "ERROR: git pull failed — continuing with the local versions.env"
+  else
+    AFTER=$(git rev-parse HEAD 2>/dev/null)
+    CHANGED=$(git diff --name-only "$BEFORE" "$AFTER" 2>/dev/null || true)
+    log "Changed paths: $(printf '%s\n' "$CHANGED" | sed '/^$/d' | tr '\n' ' ')"
+    if printf '%s\n' "$CHANGED" | grep -q '^infra/'; then RUN_INFRA=1; fi
+    if printf '%s\n' "$CHANGED" | grep -q '^apps/'; then RUN_APPS=1; fi
+  fi
 fi
 
-# Map the changed `*_IMAGE_TAG` keys in apps/versions.env to every compose
-# service that consumes that image.  Shared images are expanded (e.g.
-# QUANT_API_IMAGE_TAG -> quant-api + quant-mcp-* + quant-scheduler), so a
-# targeted roll still updates all replicas of the same release.
-derive_app_services() {
-  local before="$1" after="$2"
-  local keys
-  keys=$(git diff -U0 "$before" "$after" -- apps/versions.env 2>/dev/null \
-    | sed -n 's/^[-+]\([A-Z0-9_]*_IMAGE_TAG\)=.*/\1/p' | sort -u)
-  [ -z "$keys" ] && return 0
-  local svc key
+# Services whose running container does not carry the image its tag points at.
+#
+# This asks about the actual state instead of the git history.  A service that
+# was pulled but not rolled -- a failed deploy, an interrupted pull, a killed
+# container -- shows up here even though versions.env has not changed since
+# the last run, which is exactly the case the diff-based check could never see
+# (2026-12-15: quant-scorer sat on the old image for 10 hours).
+#
+# Only services that are running are considered: a service that is down is not
+# this cron's business (a crash is compose's restart policy's job).  A service
+# with several containers -- quant-api has four replicas -- drifts if any one
+# of them is off the target tag.
+drifted_services() {
+  local svc key want running got
+  [ -d "$REPO/apps" ] || return 0
+  cd "$REPO/apps" || return 0
+  running=$(docker compose --env-file versions.env -f docker-compose.yml ps \
+    --format '{{.Service}}|{{.Image}}' 2>/dev/null)
+  [ -z "$running" ] && return 0
   while read -r svc key; do
-    if printf '%s\n' "$keys" | grep -qx "$key"; then
+    [ -z "$svc" ] && continue
+    want=$(grep -E "^${key}=" versions.env 2>/dev/null | head -1 | cut -d= -f2)
+    [ -z "$want" ] && continue
+    got=$(printf '%s\n' "$running" \
+      | awk -F'|' -v s="$svc" '$1==s {print $2}' \
+      | sed 's/.*://' | sort -u | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+    [ -z "$got" ] && continue
+    if [ "$got" != "$want" ]; then
       printf '%s\n' "$svc"
     fi
   done < <(awk '
@@ -77,12 +98,13 @@ derive_app_services() {
       match($0, /\$\{[A-Z0-9_]+_IMAGE_TAG/)
       print svc, substr($0, RSTART+2, RLENGTH-2)
     }
-  ' apps/docker-compose.yml) | sort -u | tr '\n' ' '
+  ' docker-compose.yml)
 }
 
-APP_SERVICES=""
-if [ "$RUN_APPS" -eq 1 ]; then
-  APP_SERVICES=$(derive_app_services "$BEFORE" "$AFTER")
+APP_SERVICES=$(drifted_services)
+if [ -n "$APP_SERVICES" ]; then
+  RUN_APPS=1
+  log "Image drift: running container != tag for: $APP_SERVICES"
 fi
 
 # ---- infra（hermes/mongo 等；Docker Hub 镜像可能卡住）----
@@ -132,6 +154,15 @@ if [ "$RUN_APPS" -eq 1 ]; then
       else
         log "ERROR: apps deploy failed (deploy.sh exit != 0)"
       fi
+    fi
+    # 部署完再比一次：漂移还在 = 这次没滚成功。这行以前不存在，于是"拉到了但
+    # 部署失败"整个过程在日志里是安静的（2026-12-15: quant-scorer 卡了 10 小时，
+    # 日志里只有一行 No changes）。现在它会留痕，下一轮 cron 会自动重试。
+    REMAIN=$(drifted_services)
+    if [ -n "$REMAIN" ]; then
+      log "ERROR: image drift persists after deploy: $REMAIN"
+    else
+      log "apps deployed (no drift left)"
     fi
   else
     log "ERROR: apps dir missing — apps skipped"
