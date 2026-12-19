@@ -33,4 +33,4 @@ images:
     newTag: sha-798ca24
   - name: quant-model-trainer:latest
     newName: crpi-gv3f6mfcrw75qane.cn-hangzhou.personal.cr.aliyuncs.com/wukongquant/quant-model-trainer
-    newTag: sha-8e528ea
+    newTag: sha-5421f5e
