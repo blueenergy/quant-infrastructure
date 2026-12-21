@@ -46,8 +46,8 @@ Key properties:
 | File | Committed | Purpose |
 |---|---|---|
 | `docker-compose.yml` | yes | **Production** topology. All images use `${*_IMAGE_TAG:-latest}`. |
-| `docker-compose.dev.yml` | yes | **Local dev** stack (build from sibling repos). |
-| `compose-dev.sh` | yes | Wrapper: `docker-compose.dev.yml` + **`apps/.env`** interpolation (dev). |
+| `docker-compose.dev.yml` | yes | **LEGACY** local dev stack (unmaintained; env wiring points at mostly-missing per-repo `.env` files). |
+| `compose-dev.sh` | yes | **LEGACY** wrapper: `docker-compose.dev.yml` + **`apps/.env`** interpolation (dev). |
 | `versions.env` | yes | Desired image tags (the "values.yaml"). CI edits this. |
 | `CHANGELOG.md` | yes | Production deploy history (auto-appended by app CI). |
 | `.env.example` | yes | **Dev-only** template for compose `${VAR}` interpolation; copy to `.env`. |
@@ -108,7 +108,12 @@ cp env/quant-data-engine.env.example env/quant-data-engine.env
 | `env/common.env` + `env/<svc>.env` | **Production** | Injected into containers via `env_file` on `docker-compose.yml`. |
 | `<repo>/.env` (e.g. `stock-scoring-system/.env`) | **Local dev** | Service-specific runtime vars via `env_file` in `docker-compose.dev.yml`. Keys also listed under `environment: - KEY=${KEY}` take values from **`apps/.env`**, not the repo file. |
 
-## Local development (full stack)
+## Local development (full stack) — LEGACY
+
+> **LEGACY (2026-12-21):** `docker-compose.dev.yml` is unmaintained. Its `env_file`
+> entries still point at per-repo `.env` files that mostly no longer exist
+> (production config moved to `env/common.env` + `env/<svc>.env`), and `apps/.env`
+> is missing most interpolation vars. Treat the steps below as reference only.
 
 Use **`docker-compose.dev.yml`** — not `deploy.sh` and not production `docker-compose.yml`.
 

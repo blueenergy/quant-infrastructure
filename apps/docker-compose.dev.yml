@@ -1,4 +1,8 @@
-# Local development stack (build from source). Production uses docker-compose.yml + deploy.sh.
+# LEGACY (2026-12-21): local development stack (build from source); NOT maintained.
+# Its env_file wiring still points at per-repo .env files that mostly no longer
+# exist (config moved to env/common.env + env/<svc>.env for production). Do not
+# rely on it for a full-stack local env until migrated; see apps/README.md.
+# Production uses docker-compose.yml + deploy.sh.
 name: quantfinance-dev
 
 services:

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# LEGACY (2026-12-21): kept for reference; docker-compose.dev.yml is unmaintained.
 # Local full-stack development Compose wrapper.
 # - Uses docker-compose.dev.yml (build from source)
 # - Interpolates ${VAR} from apps/.env by default (see .env.example, DEV ONLY)
