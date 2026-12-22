@@ -1,0 +1,161 @@
+# ============================================================================
+# P1 Investment Research KB — standalone WeKnora stack (WSL only).
+#
+# Usage (from apps/kb):
+#   cp ../env/weknora.env.example ../env/weknora.env   # fill secrets
+#   docker compose --env-file ../env/weknora.env up -d
+#
+# Isolation:
+#   - Own compose project (quant-kb), network and named volumes.
+#   - Only the app API is published, bound to 127.0.0.1 on the host.
+#   - docreader / postgres / redis stay on the private network.
+#   - Never deployed to the 115 edge host.
+#   - Embedding model runs on the WSL GPU via host.docker.internal:18765.
+# ============================================================================
+name: quant-kb
+
+x-kb-env: &kb-env
+  TZ: ${TZ:-Asia/Shanghai}
+
+services:
+  postgres:
+    image: paradedb/paradedb@sha256:78d65750f0f88a56548526201bcab9910f83b90fe929cdbf979890f3f80b0f95
+    container_name: quant-kb-postgres
+    environment:
+      <<: *kb-env
+      POSTGRES_USER: ${DB_USER:?DB_USER is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      POSTGRES_DB: ${DB_NAME:?DB_NAME is required}
+    volumes:
+      - kb-postgres-data:/var/lib/postgresql/data
+    networks:
+      - kb-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    stop_grace_period: 1m
+
+  redis:
+    image: redis@sha256:c9d92d840fd011c908f040592857c724ae6d877f2aba5c40ad963276507386b2
+    container_name: quant-kb-redis
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"]
+    volumes:
+      - kb-redis-data:/data
+    networks:
+      - kb-net
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    environment:
+      <<: *kb-env
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    restart: unless-stopped
+
+  docreader:
+    image: wechatopenai/weknora-docreader@sha256:809d0201da937f8f5acc5fc8d7a3b5aec5b0eaab2ddae76b53f71dd140e08b88
+    container_name: quant-kb-docreader
+    expose:
+      - "50051"
+    volumes:
+      - kb-docreader-tmp:/tmp/docreader
+    environment:
+      <<: *kb-env
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DOCREADER_IMAGE_OUTPUT_DIR: /tmp/docreader
+      MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-100}
+      GRPC_TLS_ENABLED: "false"
+      SSRF_DNS_WHITELIST_ONLY: "true"
+    networks:
+      - kb-net
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/50051' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  app:
+    image: wechatopenai/weknora-app@sha256:09e37008b2dec3f6ec50389c86ca2aaabcafb7bfab4345b47e13c630c5b434a4
+    container_name: quant-kb-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      # Loopback only: reachable from WSL / quant-api on the same host, never public.
+      - "127.0.0.1:${WEKNORA_APP_PORT:-18081}:8080"
+    volumes:
+      - kb-data-files:/data/files
+      - kb-docreader-tmp:/tmp/docreader:ro
+      - ./config/config.yaml:/app/config/config.yaml:ro
+      - ./config/builtin_models.yaml:/app/config/builtin_models.yaml:ro
+    env_file:
+      - path: ../env/weknora.env
+        required: false
+    environment:
+      <<: *kb-env
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      GIN_MODE: ${GIN_MODE:-release}
+      WEKNORA_LANGUAGE: ${WEKNORA_LANGUAGE:-zh-CN}
+      AUTO_MIGRATE: "true"
+      DISABLE_REGISTRATION: "true"
+      WEKNORA_TENANT_ENABLE_CROSS_TENANT_ACCESS: "false"
+      DB_DRIVER: postgres
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${DB_USER:?DB_USER is required}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      DB_NAME: ${DB_NAME:?DB_NAME is required}
+      RETRIEVE_DRIVER: postgres
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      STORAGE_TYPE: local
+      LOCAL_STORAGE_BASE_DIR: /data/files
+      DOCREADER_ADDR: docreader:50051
+      DOCREADER_TRANSPORT: grpc
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_OPTIONAL: "true"
+      # Model definitions come from config/builtin_models.yaml via ${ENV} refs.
+      LLM_MODEL_NAME: ${LLM_MODEL_NAME:-MiniMax-M3.1-Flash}
+      LLM_BASE_URL: ${LLM_BASE_URL:?LLM_BASE_URL is required}
+      LLM_API_KEY: ${LLM_API_KEY:?LLM_API_KEY is required}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME:-bge-large-zh-v1.5}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://host.docker.internal:18765/v1}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-local}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-openai}
+      MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-100}
+      WEKNORA_SANDBOX_DOCKER_ENABLED: "false"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - kb-net
+    restart: unless-stopped
+
+networks:
+  kb-net:
+    name: quant-kb-net
+
+volumes:
+  kb-postgres-data:
+    name: quant-kb-postgres-data
+  kb-redis-data:
+    name: quant-kb-redis-data
+  kb-data-files:
+    name: quant-kb-data-files
+  kb-docreader-tmp:
+    name: quant-kb-docreader-tmp
