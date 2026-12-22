@@ -42,3 +42,6 @@ __pycache__/
 
 # MongoDB replica set keyFile (generated on primary, copied to secondary)
 infra/mongodb/keyfile
+
+# KB runtime secrets (admin credentials, kb id; never commit)
+apps/kb/.secrets/
