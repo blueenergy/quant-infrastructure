@@ -24,7 +24,7 @@ images:
     newTag: sha-b07725b
   - name: quant-data-engine:latest
     newName: registry.example.com/wukongquant/quant-data-engine
-    newTag: sha-35b9b65
+    newTag: sha-4f815af
   - name: backtest-worker:latest
     newName: registry.example.com/wukongquant/backtest-worker
     newTag: sha-7b8e376
