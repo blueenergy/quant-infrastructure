@@ -106,8 +106,13 @@ services:
       GIN_MODE: ${GIN_MODE:-release}
       WEKNORA_LANGUAGE: ${WEKNORA_LANGUAGE:-zh-CN}
       AUTO_MIGRATE: "true"
-      DISABLE_REGISTRATION: "true"
+      DISABLE_REGISTRATION: ${DISABLE_REGISTRATION:-true}
       WEKNORA_TENANT_ENABLE_CROSS_TENANT_ACCESS: "false"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      SYSTEM_AES_KEY: ${SYSTEM_AES_KEY:?SYSTEM_AES_KEY is required}
+      SYSTEM_SIGNING_KEY: ${SYSTEM_SIGNING_KEY:?SYSTEM_SIGNING_KEY is required}
+      SSRF_WHITELIST: ${SSRF_WHITELIST:-}
+      WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL: ${WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL:-}
       DB_DRIVER: postgres
       DB_HOST: postgres
       DB_PORT: "5432"
@@ -143,12 +148,19 @@ services:
       retries: 3
       start_period: 60s
     networks:
-      - kb-net
-    restart: unless-stopped
+      kb-net: {}
+      # Shared with quant-api so the adapter can resolve quant-kb-app:8080
+      # without exposing the KB API outside the Docker network.
+      quant-net:
+        aliases:
+          - quant-kb-app
 
 networks:
   kb-net:
     name: quant-kb-net
+  quant-net:
+    name: quant-network
+    external: true
 
 volumes:
   kb-postgres-data:

@@ -37,6 +37,9 @@ services:
     volumes:
       - ./logs/quant-api:/app/logs
       - portfolio_research:/app/reports/portfolio-research
+      # Shared with the host-side quant-kb-ingest worker (P1-B); the API
+      # writes uploaded originals here and the worker reads/processes them.
+      - /home/shuyolin/trading/data/kb/uploads:/app/kb_uploads
     networks:
       - quant-net
     logging:
