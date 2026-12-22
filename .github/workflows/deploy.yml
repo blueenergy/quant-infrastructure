@@ -12,6 +12,9 @@ name: Deploy app stack
 # Argo CD, which watches the kustomize overlay (the sync-overlay job keeps it
 # current), and the Compose services used to roll out over SSH. The SSH
 # rollout is retired by default since 2026-12-14 — see the `deploy` job gate.
+# K8s is also retired (2026-12-22): sync-overlay is off by default and only
+# runs when repo variable K8S_OVERLAY_SYNC_ENABLED=true. The K8s manifests,
+# sync script and job stay in place to keep that deployment path available.
 #
 # Triggers:
 #   - repository_dispatch (event_type: deploy): sent by app repos after they
@@ -26,6 +29,7 @@ name: Deploy app stack
 # Optional repo variable:
 #   INFRA_REMOTE_DIR (default: ~/trading/quant-infrastructure)
 #   VOLC_SSH_DEPLOY_ENABLED ('true' re-enables the retired VOLC SSH rollout)
+#   K8S_OVERLAY_SYNC_ENABLED ('true' re-enables Argo CD overlay tag sync)
 # ============================================================================
 
 on:
@@ -74,6 +78,9 @@ jobs:
 
   sync-overlay:
     name: Sync Argo CD overlay image tags
+    # K8s workers are retired (2026-12-22). Keep the job and manifests so the
+    # path can be restored by setting the repo variable to true.
+    if: ${{ vars.K8S_OVERLAY_SYNC_ENABLED == 'true' }}
     needs: [validate]
     runs-on: ubuntu-latest
     # The only job that writes to the repo; everything else stays read-only.
@@ -138,7 +145,7 @@ jobs:
     # variable VOLC_SSH_DEPLOY_ENABLED=true (and point VOLC_HOST at a live
     # compose host) before dispatching.
     if: ${{ (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch') && vars.VOLC_SSH_DEPLOY_ENABLED == 'true' }}
-    needs: [validate, sync-overlay]
+    needs: [validate]
     runs-on: ubuntu-latest
     # Threshold alerts the host raised during the rollout (disk %, a prune that
     # freed nothing). They do not fail this job -- see the notify job below.
