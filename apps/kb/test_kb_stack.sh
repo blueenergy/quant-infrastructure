@@ -4,7 +4,7 @@
 #
 # Verifies:
 #   - images are pinned by digest and no :latest is used;
-#   - only the app API has a published port and it is bound to loopback;
+#   - only the app API and admin-only UI have published ports, loopback only;
 #   - compose config renders with the example env;
 #   - the stack is not wired into 115 / the main deploy profile;
 #   - backup script syntax is valid (never executed here).
@@ -51,22 +51,23 @@ services = cfg["services"]
 fails = []
 for name, svc in services.items():
     ports = svc.get("ports") or []
-    if name == "app":
+    expected = {"app": "18081", "ui": "18083"}
+    if name in expected:
         if len(ports) != 1:
-            fails.append(f"app should publish exactly one port, got {ports}")
+            fails.append(f"{name} should publish exactly one port, got {ports}")
         else:
             p = ports[0]
             if str(p.get("host_ip")) != "127.0.0.1":
-                fails.append(f"app port must bind 127.0.0.1, got {p}")
-            if str(p.get("published")) != "18081":
-                fails.append(f"app published port expected 18081, got {p}")
+                fails.append(f"{name} port must bind 127.0.0.1, got {p}")
+            if str(p.get("published")) != expected[name]:
+                fails.append(f"{name} published port expected {expected[name]}, got {p}")
     elif ports:
         fails.append(f"{name} must not publish host ports: {ports}")
 if fails:
     for f in fails:
         print("FAIL: " + f, file=sys.stderr)
     sys.exit(1)
-print("ok: only app publishes 127.0.0.1:18081; postgres/redis/docreader are private")
+print("ok: only app (127.0.0.1:18081) and ui (127.0.0.1:18083) publish; postgres/redis/docreader are private")
 PY
 then
   FAILS=$((FAILS + 1))

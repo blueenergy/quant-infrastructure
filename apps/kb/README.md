@@ -3,12 +3,15 @@
 Standalone WeKnora v0.9.1 document engine for the P1 investment research KB.
 This stack is **WSL-only** (GPU host for embedding / OCR / rerank), bound to
 loopback, and intentionally **not** part of the 115/main `deploy.sh` profiles.
+The `ui` service at `127.0.0.1:${WEKNORA_UI_PORT:-18083}` is an admin-only
+native WeKnora reference UI; normal users use the dashboard KB tab.
 
 ## Services
 
 | Service | Image (pinned in `docker-compose.yml` + `versions.env`) | Exposure |
 |---|---|---|
 | `app` | `wechatopenai/weknora-app@sha256:09e370…` | `127.0.0.1:18081` only |
+| `ui` | `wechatopenai/weknora-ui@sha256:f8da2f…` | `127.0.0.1:18083` only (admin-only native UI) |
 | `docreader` | `wechatopenai/weknora-docreader@sha256:809d02…` | private network, gRPC 50051 |
 | `postgres` | `paradedb/paradedb@sha256:78d657…` | private network |
 | `redis` | `redis@sha256:c9d92d…` | private network |

@@ -7,7 +7,10 @@
 #
 # Isolation:
 #   - Own compose project (quant-kb), network and named volumes.
-#   - Only the app API is published, bound to 127.0.0.1 on the host.
+#   - Only the app API and admin-only native UI are published, bound to
+#     127.0.0.1 on the host; postgres/redis/docreader stay private.
+#   - Native UI is for admins/internal reference only; normal users use the
+#     quantFinance-dashboard knowledge-base tab.
 #   - docreader / postgres / redis stay on the private network.
 #   - Never deployed to the 115 edge host.
 #   - Embedding model runs on the WSL GPU via host.docker.internal:18765.
@@ -56,6 +59,33 @@ services:
       <<: *kb-env
       REDIS_PASSWORD: ${REDIS_PASSWORD:?}
     restart: unless-stopped
+
+  ui:
+    image: wechatopenai/weknora-ui@sha256:f8da2f2fa71c283ed79288886ffeabc9c2cd913cba4f412003c57c6d75978b69
+    container_name: quant-kb-ui
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      # Loopback only: admin-only native UI on the WSL host; never public.
+      - "127.0.0.1:${WEKNORA_UI_PORT:-18083}:80"
+    environment:
+      <<: *kb-env
+      MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-100}
+      MAX_SKILL_BUNDLE_SIZE_MB: ${MAX_SKILL_BUNDLE_SIZE_MB:-256}
+      DEFAULT_LOCALE: ${WEKNORA_LANGUAGE:-zh-CN}
+      APP_HOST: app
+      APP_PORT: "8080"
+      APP_SCHEME: http
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - kb-net
 
   docreader:
     image: wechatopenai/weknora-docreader@sha256:809d0201da937f8f5acc5fc8d7a3b5aec5b0eaab2ddae76b53f71dd140e08b88
