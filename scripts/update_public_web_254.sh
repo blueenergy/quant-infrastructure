@@ -19,6 +19,22 @@
 # Background: llm-wiki projects/trading/ops/quant-web-25411-prep-20261205.md
 set -euo pipefail
 
+# Deployment-specific values (image repo on the private registry, tailnet
+# backend URL, TLS certificate basename) are kept out of this public repo.
+# On the public host put them in /root/quant-web/update.env:
+#   IMAGE_REPO=<registry>/wukongquant/quant-dashboard
+#   BACKEND_URL=http://<backend-host>:3001
+#   CERT_NAME=<public-domain>
+# The file is sourced first, so any value set there wins over the placeholders
+# below (which exist only so the script still parses and dry-runs cleanly).
+UPDATE_ENV="${UPDATE_ENV:-/root/quant-web/update.env}"
+if [ -f "$UPDATE_ENV" ]; then
+  # shellcheck disable=SC1090
+  . "$UPDATE_ENV"
+fi
+BACKEND_URL="${BACKEND_URL:-http://100.64.0.66:3001}"
+CERT_NAME="${CERT_NAME:-example.com}"
+
 REPO="${REPO:-blueenergy/quantFinance-dashboard}"
 BRANCH="${BRANCH:-main}"
 IMAGE_REPO="${IMAGE_REPO:-registry.example.com/wukongquant/quant-dashboard}"
@@ -106,9 +122,9 @@ run_container() {
     -v "${LIVE_DIR}:/usr/share/nginx/html/articles:ro" \
     -v "${TEMPLATE}:/etc/nginx/templates/default.conf.template:ro" \
     -v "${TEMPLATE}:/etc/nginx/templates/http.conf.template:ro" \
-    -e BACKEND_URL=http://100.64.0.66:3001 \
-    -e SSL_CERT=/etc/nginx/cert/example.com.pem \
-    -e SSL_KEY=/etc/nginx/cert/example.com.key \
+    -e BACKEND_URL="$BACKEND_URL" \
+    -e SSL_CERT="/etc/nginx/cert/${CERT_NAME}.pem" \
+    -e SSL_KEY="/etc/nginx/cert/${CERT_NAME}.key" \
     -e MCP_URL=http://localhost:3002 -e MCP_READ_URL=http://localhost:3002 \
     -e MCP_ACTIONS_URL=http://localhost:3003 \
     -e ASSISTANT_URL=http://localhost:8002 -e WS_WORKER_HOST=127.0.0.1 \

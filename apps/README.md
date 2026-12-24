@@ -346,6 +346,11 @@ ALIYUN_USER=... ALIYUN_TOKEN=... ./apps/deploy.sh quant-data-engine   # one serv
 ALIYUN_USER=... ALIYUN_TOKEN=... ./apps/deploy.sh                     # whole stack
 ```
 
+`ACR_REGISTRY` is not committed: `docker-compose.yml` interpolates
+`${ACR_REGISTRY:-registry.example.com}` for every image name. Export it in the
+host's shell (or put it in the cron env) next to `ALIYUN_USER`/`ALIYUN_TOKEN`;
+`deploy.sh` exports its `ACR_REGISTRY` so compose picks it up.
+
 ## Required GitHub config
 
 In **quant-infrastructure** (secrets): `VOLC_SSH_KEY`, `VOLC_HOST`, `VOLC_USER`,

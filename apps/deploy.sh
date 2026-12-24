@@ -38,6 +38,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 ACR_REGISTRY="${ACR_REGISTRY:-registry.example.com}"
+# Exported so docker-compose.yml can interpolate ${ACR_REGISTRY:-...} for the
+# image names; the real registry lives in the operator's environment / secrets.
+export ACR_REGISTRY
 COMPOSE_WAIT="${COMPOSE_WAIT:-1}"
 IMAGE_KEEP_HOURS="${IMAGE_KEEP_HOURS:-12}"
 IMAGE_KEEP_LAST_N="${IMAGE_KEEP_LAST_N:-2}"

@@ -15,7 +15,7 @@ services:
   # NOTE: quant-api / quant-mcp-read / quant-mcp-actions / quant-scheduler all
   # share the same quant-api image, so they share ${QUANT_API_IMAGE_TAG}.
   quant-api:
-    image: registry.example.com/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
     container_name: quant-api
     restart: unless-stopped
     env_file:
@@ -51,7 +51,7 @@ services:
   # [MIGRATED] MCP read server. Stays behind the "mcp" profile so 115 can keep
   # it off (8GB + Mongo Primary). deploy.sh enables the profile everywhere else.
   quant-mcp-read:
-    image: registry.example.com/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
     container_name: quant-mcp-read
     restart: unless-stopped
     profiles: ["mcp"]
@@ -93,7 +93,7 @@ services:
   # broad actions surface stays on quant-mcp-actions (3003), which DSH tenants
   # cannot reach at the host firewall.
   quant-mcp-research:
-    image: registry.example.com/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
     container_name: quant-mcp-research
     restart: unless-stopped
     profiles: ["mcp"]
@@ -127,7 +127,7 @@ services:
 
   # [MIGRATED] MCP actions server. Same "mcp" profile gate as quant-mcp-read.
   quant-mcp-actions:
-    image: registry.example.com/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
     container_name: quant-mcp-actions
     restart: unless-stopped
     profiles: ["mcp"]
@@ -162,7 +162,7 @@ services:
   # [MIGRATED] Mirrors quantFinance CI scheduler container. It is deployed
   # together with quant-api in v1. MCP is default-on via profile "mcp" except on 115.
   quant-scheduler:
-    image: registry.example.com/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-api:${QUANT_API_IMAGE_TAG:-latest}
     container_name: quant-scheduler
     restart: unless-stopped
     command: ["python", "scheduler_runner.py"]
@@ -191,7 +191,7 @@ services:
   # [MIGRATED] Mirrors CI deploy: quant-network, HTTP/HTTPS ports, TLS cert
   # mount, and Nginx upstream env vars moved into env/quant-web.env.
   quant-web:
-    image: registry.example.com/wukongquant/quant-dashboard:${QUANT_DASHBOARD_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-dashboard:${QUANT_DASHBOARD_IMAGE_TAG:-latest}
     container_name: quant-web
     restart: unless-stopped
     env_file:
@@ -214,7 +214,7 @@ services:
   # QUANT_SCORER_RUNTIME=external_k8s. The post-deploy hook only ensures the
   # shared network; portfolio DB maintenance moved with the portfolio service.
   quant-scorer:
-    image: registry.example.com/wukongquant/quant-scorer:${QUANT_SCORER_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-scorer:${QUANT_SCORER_IMAGE_TAG:-latest}
     container_name: quant-scorer
     profiles: ["scorer-local"]
     restart: unless-stopped
@@ -255,7 +255,7 @@ services:
   # quant-api. Profile research-local keeps it on this Compose host; omit the
   # profile (PORTFOLIO_RESEARCH_RUNTIME=external_k8s) when workers run in K8s.
   quant-portfolio-researcher:
-    image: registry.example.com/wukongquant/quant-portfolio-research:${QUANT_PORTFOLIO_RESEARCH_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-portfolio-research:${QUANT_PORTFOLIO_RESEARCH_IMAGE_TAG:-latest}
     container_name: quant-portfolio-researcher
     profiles: ["research-local"]
     restart: unless-stopped
@@ -307,7 +307,7 @@ services:
   # and stop this profile before running the K8s Deployment against the same
   # queue.
   quant-factor-researcher:
-    image: registry.example.com/wukongquant/quant-factor-research:${QUANT_FACTOR_RESEARCH_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-factor-research:${QUANT_FACTOR_RESEARCH_IMAGE_TAG:-latest}
     container_name: quant-factor-researcher
     profiles: ["factor-research-local"]
     restart: unless-stopped
@@ -372,7 +372,7 @@ services:
   # No profile: a full local-stack deploy starts it. COMPOSE_HOST_PROFILE=115
   # skips it through the allowlist (that host has no market-data sync).
   quant-panel:
-    image: registry.example.com/wukongquant/quant-factor-research:${QUANT_FACTOR_RESEARCH_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-factor-research:${QUANT_FACTOR_RESEARCH_IMAGE_TAG:-latest}
     container_name: quant-panel
     restart: unless-stopped
     command: ["/app/start.panel.sh"]
@@ -405,7 +405,7 @@ services:
   # quant-scorer. Set MODEL_TRAINING_RUNTIME=external_k8s on hosts that run the
   # K8s Deployment so this profile is not started against the same queue.
   quant-model-trainer:
-    image: registry.example.com/wukongquant/quant-model-trainer:${QUANT_MODEL_TRAINER_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-model-trainer:${QUANT_MODEL_TRAINER_IMAGE_TAG:-latest}
     container_name: quant-model-trainer
     profiles: ["model-trainer-local"]
     restart: unless-stopped
@@ -445,7 +445,7 @@ services:
   # [MIGRATED] Portfolio planning and paper-trading role, now its own image.
   # It owns plan-generation polling and paper execution/mark-to-market cron jobs.
   quant-portfolio:
-    image: registry.example.com/wukongquant/quant-portfolio:${QUANT_PORTFOLIO_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-portfolio:${QUANT_PORTFOLIO_IMAGE_TAG:-latest}
     container_name: quant-portfolio
     profiles: ["portfolio-local"]
     restart: unless-stopped
@@ -486,7 +486,7 @@ services:
   # The image dockerignores .env, so config comes purely from injected env vars
   # (no /app/.env mount needed).
   quant-data-engine:
-    image: registry.example.com/wukongquant/quant-data-engine:${QUANT_DATA_ENGINE_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-data-engine:${QUANT_DATA_ENGINE_IMAGE_TAG:-latest}
     container_name: quant-data-engine
     profiles: ["data-engine-local"]
     restart: unless-stopped
@@ -509,7 +509,7 @@ services:
   # read-only from the WSL checkout. quote_account_id 已入 JSON
   # (<account-live-a>↔15609 quote 端, 2026-10-12 收编), 不再有 CLI override.
   quant-realtime-dayk:
-    image: registry.example.com/wukongquant/quant-data-engine:${QUANT_DATA_ENGINE_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-data-engine:${QUANT_DATA_ENGINE_IMAGE_TAG:-latest}
     container_name: quant-realtime-dayk
     profiles: ["data-engine-local"]
     restart: unless-stopped
@@ -534,7 +534,7 @@ services:
         max-file: "3"
 
   quant-realtime-minute:
-    image: registry.example.com/wukongquant/quant-data-engine:${QUANT_DATA_ENGINE_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-data-engine:${QUANT_DATA_ENGINE_IMAGE_TAG:-latest}
     container_name: quant-realtime-minute
     profiles: ["data-engine-local"]
     restart: unless-stopped
@@ -562,7 +562,7 @@ services:
   # 每 30 秒取 9 个宽基指数，2 分钟落一条 snapshot；不碰 dayk/minute 信箱。
   # 只读 QMT 行情，不下单；中证2000 在 QMT 无实时，用国证2000 代理。
   quant-index-quote:
-    image: registry.example.com/wukongquant/quant-data-engine:${QUANT_DATA_ENGINE_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-data-engine:${QUANT_DATA_ENGINE_IMAGE_TAG:-latest}
     container_name: quant-index-quote
     profiles: ["data-engine-local"]
     restart: unless-stopped
@@ -595,7 +595,7 @@ services:
   #   docker compose --env-file versions.env -f docker-compose.yml \
   #     run --rm -e TRADER_QMT_BRIDGE_ALLOW_ORDERS=false quant-trader
   quant-trader:
-    image: registry.example.com/wukongquant/quant-trader:${QUANT_TRADER_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-trader:${QUANT_TRADER_IMAGE_TAG:-latest}
     container_name: quant-trader
     profiles: ["trader-local"]
     restart: unless-stopped
@@ -628,7 +628,7 @@ services:
   # 全部隔离。file.root 指向 live 客户端的 bqbox/trade —— 实盘客户端同时跑
   # quote 策略（root=bqbox），两个策略不能共用同一个 mailbox root。
   quant-trader-live:
-    image: registry.example.com/wukongquant/quant-trader:${QUANT_TRADER_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-trader:${QUANT_TRADER_IMAGE_TAG:-latest}
     container_name: quant-trader-live
     profiles: ["trader-local"]
     restart: unless-stopped
@@ -657,7 +657,7 @@ services:
   # get_full_tick，所以不需要第二个 quote 模型。
   # client_id 必须与 live 不同：两个容器共用一个 client_id 会互相覆盖 req.json。
   quant-trader-guosen:
-    image: registry.example.com/wukongquant/quant-trader:${QUANT_TRADER_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-trader:${QUANT_TRADER_IMAGE_TAG:-latest}
     container_name: quant-trader-guosen
     profiles: ["trader-local"]
     restart: unless-stopped
@@ -683,7 +683,7 @@ services:
   # [MIGRATED] Mirrors CI deploy: add-host for same-host API calls, cache
   # volume, log rotation, layered env.
   backtest-worker:
-    image: registry.example.com/wukongquant/backtest-worker:${BACKTEST_WORKER_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/backtest-worker:${BACKTEST_WORKER_IMAGE_TAG:-latest}
     profiles: ["backtest-local"]
     restart: unless-stopped
     env_file:
@@ -714,7 +714,7 @@ services:
         max-file: "3"
 
   backtest-screening:
-    image: registry.example.com/wukongquant/backtest-worker:${BACKTEST_WORKER_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/backtest-worker:${BACKTEST_WORKER_IMAGE_TAG:-latest}
     container_name: backtest-screening
     profiles: ["backtest-local"]
     restart: unless-stopped
@@ -748,7 +748,7 @@ services:
   # The optional quant_data_engine source-code mount used in CI for debugging
   # is omitted — code ships in the image.
   quant-analyzer:
-    image: registry.example.com/wukongquant/quant-analyzer:${QUANT_ANALYZER_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-analyzer:${QUANT_ANALYZER_IMAGE_TAG:-latest}
     profiles: ["analyzer-local"]
     restart: unless-stopped
     env_file:
@@ -772,7 +772,7 @@ services:
   # logs volume, log rotation, layered env. The old /home/deployuser/quantFinance/.env
   # file is replaced by common.env + quant-strategy-manager.env.
   quant-strategy-manager:
-    image: registry.example.com/wukongquant/quant-strategy-manager:${QUANT_STRATEGY_MANAGER_IMAGE_TAG:-latest}
+    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-strategy-manager:${QUANT_STRATEGY_MANAGER_IMAGE_TAG:-latest}
     container_name: quant-strategy-manager
     restart: unless-stopped
     env_file:
