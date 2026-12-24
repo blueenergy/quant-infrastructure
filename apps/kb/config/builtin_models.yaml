@@ -23,3 +23,17 @@ builtin_models:
       embedding_parameters:
         dimension: 1024
         truncate_prompt_tokens: 0
+
+  - id: builtin-local-rerank
+    type: Rerank
+    source: remote
+    is_default: true
+    name: ${RERANK_MODEL_NAME}
+    parameters:
+      base_url: ${RERANK_BASE_URL}
+      api_key: ${RERANK_API_KEY}
+      provider: ${RERANK_PROVIDER}
+      spec:
+        compat:
+          score_scale: probability
+          request_timeout_seconds: 120

@@ -20,6 +20,38 @@ Embedding (`bge-large-zh-v1.5`, 1024d) is served by the local GPU embedding
 service on the WSL host at `host.docker.internal:18765/v1`; the stack reaches
 it through `extra_hosts: host.docker.internal:host-gateway`.
 
+Rerank (`BAAI/bge-reranker-v2-m3`) is served by
+`scripts/local_rerank_server.py` on the WSL host at
+`host.docker.internal:18766` (Cohere-compatible `/rerank`). The WeKnora app
+calls it through `builtin-local-rerank` from `config/builtin_models.yaml`.
+
+## Local reranker
+
+The model is hosted outside this repo (do not commit weights):
+
+```bash
+MODEL_DIR=~/trading/labs/weknora-p0/models/bge-reranker-v2-m3
+RERANK_MODEL_DIR="$MODEL_DIR" \
+  ~/trading/labs/weknora-p0/embed-venv/bin/python \
+  apps/kb/scripts/local_rerank_server.py
+```
+
+For a long-running host process (per project rules):
+
+```bash
+cd ~/trading/quant-infrastructure/apps/kb
+setsid nohup env RERANK_MODEL_DIR="$HOME/trading/labs/weknora-p0/models/bge-reranker-v2-m3" \
+  "$HOME/trading/labs/weknora-p0/embed-venv/bin/python" \
+  scripts/local_rerank_server.py >> "$HOME/trading/logs/rerank_server.out" 2>&1 &
+curl -fsS http://127.0.0.1:18766/health
+```
+
+The server returns sigmoid probabilities (0..1), matching WeKnora's
+`score_scale: probability` default. It loads in fp16 on CUDA and serializes GPU
+calls; the embedding service stays resident alongside it. Both fit the 8 GB
+VRAM budget in fp16, but do not run MinerU OCR at the same time.
+
+
 ## Bring-up
 
 ```bash
