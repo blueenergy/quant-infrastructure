@@ -88,10 +88,10 @@ docker compose up -d
 | **WSL 主库 + Mac 灾备**（`rs0` + `keyfile`） | `docker compose up -d mongodb` |
 | **本机 Linux 单机 standalone**（无复制集） | `docker compose -f docker-compose.yml -f docker-compose.standalone.yml up -d mongodb` |
 
-**115 灾备 / 复制集 Secondary**（勿在全新开发机上使用）：
+**115 灾备 / 复制集 Secondary**（**历史，已下线（2026-12）**：云主机灾备部署已废弃，以下仅作归档参考，勿在全新开发机上使用）：
 
 ```bash
-# 需先从 Primary 复制 keyfile 到 mongodb/keyfile，见 docs/MONGODB_REPLICA_SETUP.md
+# 需先从 Primary 复制 keyfile 到 mongodb/keyfile，见 docs/MONGODB_REPLICA_SETUP.md（历史文档）
 docker compose -f docker-compose.yml -f docker-compose.115.yml up -d mongodb
 ```
 

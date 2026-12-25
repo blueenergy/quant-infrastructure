@@ -1,5 +1,9 @@
 # MongoDB Replica Set: 180 (Primary) + 115 (Secondary)
 
+> **注意：历史文档 / 已迁移（2026-12）**：本文描述的 180（Primary）+ 115（Secondary）云主机副本集部署**已下线、不再维护**。
+> 当前拓扑：MongoDB 只运行在家庭网络 WSL 的 `quant-mongodb` 容器（`infra/mongodb/`），仅经 tailnet 供后端访问；公网唯一入口是运行 `quant-web` 的那台机器。
+> 下文中的云主机 IP、`MONGO_URI`、部署/切换步骤仅作历史归档参考，**请勿按此操作**。
+
 灾备拓扑（**6.0 Primary + 6.0 Secondary**，115 未来扶正为 Primary）：
 
 | 节点 | 内网 IP | 运行方式 |

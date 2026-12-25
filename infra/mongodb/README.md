@@ -1,12 +1,15 @@
 # MongoDB 配置：两套环境不要混用
 
+> **注意：已迁移提示（2026-12）**：下表中「115 等灾备 Secondary」一行对应的云主机灾备部署（`mongod-replica.conf` / `docker-compose.115.yml`）**已下线、不再使用**，仅作历史参考。
+> 当前拓扑：MongoDB 只运行在家庭网络 WSL 的 `quant-mongodb` 容器，仅经 tailnet 供后端访问；公网唯一入口是运行 `quant-web` 的那台机器。
+
 仓库里 Mongo 有 **两种部署意图**，对应不同配置文件和 Compose override。
 
 | 场景 | 机器 | 拓扑 | 配置文件 | Compose 启动 |
 |------|------|------|----------|----------------|
 | **WSL 主库 + Mac 灾备** | Windows WSL2 上的开发/写库机 | 复制集 `rs0`（PRIMARY + SECONDARY） | `mongod.conf` + 宿主机 `keyfile` 文件 | `docker compose up -d mongodb`（默认 `docker-compose.yml`） |
 | **本机 Linux 等单机开发** | 无 Mac 复制、不做灾备同步 | **standalone**，仅 `authorization` | `mongod-standalone.conf` | `docker compose -f docker-compose.yml -f docker-compose.standalone.yml up -d mongodb` |
-| **115 等灾备 Secondary** | 专用灾备机 | Secondary | `mongod-replica.conf` | `docker compose -f docker-compose.yml -f docker-compose.115.yml up -d mongodb` |
+| **115 等灾备 Secondary**（已下线，历史） | 专用灾备机 | Secondary | `mongod-replica.conf` | `docker compose -f docker-compose.yml -f docker-compose.115.yml up -d mongodb` |
 
 WSL + Mac 复制集操作细节见 monorepo 内 `llm-wiki/projects/devops/mongodb-replica-wsl-mac-secondary.md`。
 
