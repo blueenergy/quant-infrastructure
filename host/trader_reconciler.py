@@ -85,7 +85,7 @@ def _image() -> str:
     tag = versions.get("QUANT_TRADER_IMAGE_TAG", "").strip()
     if not tag:
         raise RuntimeError("QUANT_TRADER_IMAGE_TAG missing in versions.env")
-    repo_prefix = "registry.example.com/wukongquant/quant-trader"
+    repo_prefix = f"{os.environ.get('ACR_REGISTRY', 'registry.example.com')}/wukongquant/quant-trader"
     return f"{repo_prefix}:{tag}"
 
 

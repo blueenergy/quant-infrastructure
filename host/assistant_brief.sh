@@ -7,11 +7,12 @@
 # deploy dispatch.
 #
 # Cron (local WSL; use `bash`, not direct execution — core.fileMode=false
-# strips the exec bit in this repo):
-#   0 8 * * 1-5  bash /home/shuyolin/trading/quant-infrastructure/host/assistant_brief.sh morning >> /home/shuyolin/trading/logs/assistant_brief.log 2>&1
-#   27 9 * * 1-5 bash /home/shuyolin/trading/quant-infrastructure/host/assistant_brief.sh auction >> /home/shuyolin/trading/logs/assistant_brief.log 2>&1
+# strips the exec bit in this repo). Export ACR_REGISTRY in the cron command
+# prefix; this script does not commit the real registry address:
+#   0 8 * * 1-5  ACR_REGISTRY=<registry> bash /home/shuyolin/trading/quant-infrastructure/host/assistant_brief.sh morning >> /home/shuyolin/trading/logs/assistant_brief.log 2>&1
+#   31 9 * * 1-5 ACR_REGISTRY=<registry> bash /home/shuyolin/trading/quant-infrastructure/host/assistant_brief.sh auction >> /home/shuyolin/trading/logs/assistant_brief.log 2>&1
 #     (27 分，等 09:26:12 的完整特征落库；09:26:01 会读到 partial 行)
-#   40 16 * * 1-5 bash /home/shuyolin/trading/quant-infrastructure/host/assistant_brief.sh close  >> /home/shuyolin/trading/logs/assistant_brief.log 2>&1
+#   40 16 * * 1-5 ACR_REGISTRY=<registry> bash /home/shuyolin/trading/quant-infrastructure/host/assistant_brief.sh close  >> /home/shuyolin/trading/logs/assistant_brief.log 2>&1
 set -euo pipefail
 
 REPO="${REPO:-/home/shuyolin/trading/quant-infrastructure}"
@@ -25,7 +26,11 @@ VERSIONS="$REPO/apps/versions.env"
 ENV_FILE="$REPO/apps/env/quant-assistant.env"
 COMMON_ENV="$REPO/apps/env/common.env"
 OUTPUT_DIR="${ASSISTANT_OUTPUT_DIR:-/home/shuyolin/trading/agent-runs}"
-IMAGE_REPO="registry.example.com/wukongquant/quant-assistant"
+# ACR_REGISTRY is not committed; the cron command prefix (or shell env) must
+# export it. Fallback is a placeholder that fails loudly rather than pulling
+# from an unintended registry.
+ACR_REGISTRY="${ACR_REGISTRY:-registry.example.com}"
+IMAGE_REPO="${ACR_REGISTRY}/wukongquant/quant-assistant"
 
 log() { echo "[$(date '+%F %T')] $*"; }
 
