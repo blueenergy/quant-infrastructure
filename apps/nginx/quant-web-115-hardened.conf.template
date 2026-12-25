@@ -186,6 +186,27 @@ server {
         proxy_redirect off;
     }
 
+    # ── 助手 SSE：长连接流式响应 ─────────────────────────────────────────
+    # nginx 默认 proxy_read_timeout 60s 且开启缓冲：慢 LLM 轮次会在 60s 时被
+    # 截断（客户端收到 200 后流中断，Safari 报 "Load failed"），且 token 被
+    # 攒到响应结束才下发。精确匹配优先于下面 /api/ 前缀。
+    location = /api/assistant/chat/stream {
+        proxy_pass $backend_url$request_uri;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 60s;
+        proxy_send_timeout 3600s;
+        proxy_read_timeout 3600s;
+        proxy_buffering off;
+        proxy_cache off;
+        gzip off;
+        proxy_redirect off;
+    }
+
     # ── 业务 API + 记录：反代本机 quant-api ─────────────────────────────
     location /api/ {
         proxy_pass $backend_url$request_uri;
