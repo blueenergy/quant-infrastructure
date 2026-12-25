@@ -111,6 +111,30 @@ server {
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     }
 
+    # ── 移动端 PWA（/m/，量化工单 2026-12-25）────────────────────────────
+    # service worker 必须每次 revalidate：下面的正则 .js location 会把
+    # /m/sw.js 也钉成 immutable 一年，SW 永远更新不了。精确匹配优先级高于正则。
+    location = /m/sw.js {
+        try_files $uri =404;
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
+    # manifest 没有扩展名映射时 nginx 默认 application/octet-stream，PWA 可安装性
+    # 要求 application/manifest+json；同时 no-cache 保证改名/改图标即时生效。
+    location = /m/manifest.webmanifest {
+        try_files $uri =404;
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache";
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
     location / {
         try_files $uri $uri/ /index.html;
         add_header Cache-Control "no-cache, no-store, must-revalidate";
