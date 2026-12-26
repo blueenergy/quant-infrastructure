@@ -254,7 +254,6 @@ infra/                          # 本目录（基础设施栈）
 ├── grafana/                    # ⚠️ 草稿，未真正启用（monitoring profile）
 │   ├── dashboards/
 │   └── datasources/
-├── hermes-data/                # Hermes 运行时数据（容器创建，已 gitignore）
 └── scripts/
     ├── deploy.sh               # 部署脚本
     ├── monitor.sh              # 监控脚本
