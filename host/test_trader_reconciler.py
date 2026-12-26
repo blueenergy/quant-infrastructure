@@ -116,5 +116,88 @@ class ReconcilerCreateTest(unittest.TestCase):
                 )
 
 
+class ReconcilerShmTest(unittest.TestCase):
+    def _shm_account(self, **overrides):
+        row = {
+            "_id": "sec-shm",
+            "user_id": "user-test",
+            "account_id": "330030210437",
+            "broker": "国信证券",
+            "live_trading_enabled": True,
+            "auto_manage": True,
+            "qmt_account_id": "330030210437",
+            "qmt_shm_tag": "QMTEV_GS_",
+            "executor_transport": "qmt_shm",
+        }
+        row.update(overrides)
+        return row
+
+    def test_mapping_complete_uses_shm_tag(self):
+        account = self._shm_account(qmt_mailbox_root=None, trader_client_id=None)
+        self.assertTrue(reconciler._mapping_complete(account))
+        self.assertFalse(reconciler._mapping_complete(self._shm_account(qmt_shm_tag=None)))
+
+    def test_create_container_refuses_shm_account(self):
+        fake_docker = _FakeDocker()
+        reconciler._docker = fake_docker
+        with self.assertRaises(RuntimeError) as ctx:
+            reconciler._create_container(
+                self._shm_account(trader_container_name="quant-trader-330030210437")
+            )
+        self.assertIn("qmt_shm", str(ctx.exception))
+        self.assertEqual(fake_docker.calls, [])
+
+    def test_health_ok_for_healthy_shm_worker(self):
+        now = 1_000_000.0
+        worker = {
+            "broker": "QmtShmBroker",
+            "last_seen_at": now - 20,
+            "last_broker_ok_at": now - 40,
+        }
+        health, _ = reconciler._health_for(
+            self._shm_account(),
+            container_state="n/a",
+            runtime_kind="windows_shm",
+            account_synced_at=now - 60,
+            worker_seen_at=worker["last_seen_at"],
+            worker_row=worker,
+            now_ts=now,
+        )
+        self.assertEqual(health, "ok")
+
+    def test_health_gateway_down_when_broker_queries_stale(self):
+        now = 1_000_000.0
+        worker = {
+            "broker": "QmtShmBroker",
+            "last_seen_at": now - 10,  # loop still heartbeats
+            "last_broker_ok_at": now - 600,
+            "last_broker_error": "no QMT shared-memory reply",
+        }
+        health, reason = reconciler._health_for(
+            self._shm_account(),
+            container_state="n/a",
+            runtime_kind="windows_shm",
+            account_synced_at=now - 600,
+            worker_seen_at=worker["last_seen_at"],
+            worker_row=worker,
+            now_ts=now,
+        )
+        self.assertEqual(health, "gateway_down")
+        self.assertIn("网关无应答", reason)
+
+    def test_health_not_running_when_no_shm_worker(self):
+        now = 1_000_000.0
+        health, _ = reconciler._health_for(
+            self._shm_account(),
+            container_state="n/a",
+            runtime_kind="windows_shm",
+            account_synced_at=now - 10,
+            worker_seen_at=None,
+            worker_row={},
+            now_ts=now,
+        )
+        self.assertEqual(health, "not_running")
+
+
 if __name__ == "__main__":
     unittest.main()

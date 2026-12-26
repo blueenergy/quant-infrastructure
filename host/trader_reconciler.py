@@ -44,8 +44,13 @@ NOTIFY = Path("/home/shuyolin/.agent-autoloop/scripts/notify_feishu_ops.sh")
 ALERT_WINDOWS = [((9, 40), (11, 30)), ((13, 5), (15, 0))]
 SYNC_STALE_SECONDS = 180
 WORKER_STALE_SECONDS = 180
+BROKER_OK_STALE_SECONDS = 180
 ALERT_MIN_INTERVAL_SEC = 1800
 MANAGED_NAME_PREFIX = "quant-trader"
+
+EXECUTOR_TRANSPORT_FILE = "qmt_bridge_file"
+EXECUTOR_TRANSPORT_SHM = "qmt_shm"
+EXECUTOR_TRANSPORTS = (EXECUTOR_TRANSPORT_FILE, EXECUTOR_TRANSPORT_SHM)
 
 
 def _log(msg: str) -> None:
@@ -124,7 +129,18 @@ def _stop_container(name: str) -> None:
         raise RuntimeError((proc.stderr or proc.stdout or "").strip()[:200])
 
 
+def _executor_transport(account: dict) -> str:
+    raw = str(account.get("executor_transport") or "").strip().lower()
+    if raw in EXECUTOR_TRANSPORTS:
+        return raw
+    if account.get("qmt_shm_tag"):
+        return EXECUTOR_TRANSPORT_SHM
+    return EXECUTOR_TRANSPORT_FILE
+
+
 def _mapping_complete(account: dict) -> bool:
+    if _executor_transport(account) == EXECUTOR_TRANSPORT_SHM:
+        return bool(account.get("qmt_account_id") and account.get("qmt_shm_tag"))
     return bool(
         account.get("qmt_account_id")
         and account.get("qmt_mailbox_root")
@@ -183,6 +199,13 @@ def _generate_config(account: dict) -> Path:
 
 
 def _create_container(account: dict) -> None:
+    if _executor_transport(account) == EXECUTOR_TRANSPORT_SHM:
+        # A Windows shm trader owns this account; a file-bridge container on
+        # the same securities account would be a second execution endpoint
+        # (duplicate orders / position corruption).
+        raise RuntimeError(
+            f"refusing to create docker container for qmt_shm account {account.get('account_id')}"
+        )
     name = _container_name(account)
     if not name.startswith(MANAGED_NAME_PREFIX):
         raise RuntimeError(f"refusing to manage non-trader container: {name}")
@@ -258,18 +281,47 @@ def _health_for(
     account: dict,
     *,
     container_state: str,
+    runtime_kind: str,
     account_synced_at,
     worker_seen_at,
+    worker_row: dict,
     now_ts: float,
 ) -> tuple[str, str]:
     if not account.get("live_trading_enabled"):
         return "not_managed", "未开启实盘交易信号"
     if not _mapping_complete(account):
         return "no_mapping", "已开启实盘但缺少执行端点映射"
-    if container_state == "missing":
-        return "not_running", "实例容器不存在"
-    if container_state != "running":
-        return "not_running", f"实例容器状态：{container_state}"
+    if runtime_kind == "windows_shm":
+        worker_age = _age_seconds(worker_seen_at, now_ts)
+        if worker_row is None or not worker_row:
+            return "not_running", "Windows shm 执行实例未运行（无心跳）"
+        worker_broker = worker_row.get("broker")
+        if worker_broker and worker_broker != "QmtShmBroker":
+            return "not_running", f"该账户 worker 不是 shm 实例（broker={worker_broker}）"
+        if worker_age is None:
+            return "not_running", "Windows shm 执行实例未运行（无心跳）"
+        if worker_age > WORKER_STALE_SECONDS:
+            return "not_running", f"Windows shm 实例心跳已过期 {int(worker_age)} 秒"
+        # The loop keeps heartbeating while broker calls time out, so channel
+        # health comes from the broker's last successful snapshot instead.
+        if "last_broker_ok_at" in worker_row:
+            broker_ok_at = worker_row.get("last_broker_ok_at")
+            broker_age = _age_seconds(broker_ok_at, now_ts)
+            if (
+                broker_age is None
+                or broker_ok_at is None
+                or float(broker_ok_at) <= 0
+                or broker_age > BROKER_OK_STALE_SECONDS
+            ):
+                detail = worker_row.get("last_broker_error") or "no successful snapshot yet"
+                if broker_age is not None:
+                    detail = f"{int(broker_age)} 秒未成功取快照；{detail}"
+                return "gateway_down", f"QMT 网关无应答（{detail}）"[:300]
+    else:
+        if container_state == "missing":
+            return "not_running", "实例容器不存在"
+        if container_state != "running":
+            return "not_running", f"实例容器状态：{container_state}"
     sync_age = _age_seconds(account_synced_at, now_ts)
     if sync_age is None:
         return "sync_stale", "尚未同步账户数据"
@@ -291,18 +343,74 @@ def _maybe_alert(status: dict, in_window: bool, now_ts: float, dry_run: bool) ->
     last_reason = status.get("last_alert_reason")
     if last_reason == health and now_ts - float(last_at) < ALERT_MIN_INTERVAL_SEC:
         return
-    title = f"交易实例异常：{status.get('account_id')}"
-    text = (
-        f"账户 {status.get('account_id')}（{status.get('broker')}）"
-        f" 实例 {status.get('container_name')}：{status.get('health_reason')}；"
-        f"容器={status.get('container_state')}"
-    )
+    if status.get("runtime_kind") == "windows_shm":
+        title = f"交易实例异常：{status.get('account_id')}（Windows shm）"
+        text = (
+            f"账户 {status.get('account_id')}（{status.get('broker')}）"
+            f" Windows shm 实例（tag={status.get('qmt_shm_tag') or '-'}）："
+            f"{status.get('health_reason')}"
+        )
+    else:
+        title = f"交易实例异常：{status.get('account_id')}"
+        text = (
+            f"账户 {status.get('account_id')}（{status.get('broker')}）"
+            f" 实例 {status.get('container_name')}：{status.get('health_reason')}；"
+            f"容器={status.get('container_state')}"
+        )
     if dry_run:
         _log(f"[dry-run] alert: {title} / {text}")
     else:
         _send_alert(title, text)
     status["last_alert_at"] = now_ts
     status["last_alert_reason"] = health
+
+
+def _reconcile_endpoints(finance, in_window: bool, now_ts: float, dry_run: bool) -> None:
+    """Alert on stale / failed QMT gateways reported by the Windows collector."""
+    coll = finance["qmt_endpoint_status"]
+    try:
+        rows = list(coll.find({}))
+    except Exception as exc:  # noqa: BLE001
+        _log(f"endpoint status read failed: {exc}")
+        return
+    checked = 0
+    for row in rows:
+        if row.get("enabled") is False:
+            continue
+        checked += 1
+        if row.get("gateway_ok") is True:
+            continue
+        if not in_window:
+            continue
+        name = row.get("endpoint_name") or row.get("tag_prefix") or "unknown"
+        reason = (
+            row.get("detail")
+            or row.get("health_reason")
+            or "QMT 端点心跳过期或网关模型未加载"
+        )
+        health = "endpoint_down"
+        last_at = row.get("last_alert_at") or 0
+        if (
+            row.get("last_alert_reason") == health
+            and now_ts - float(last_at) < ALERT_MIN_INTERVAL_SEC
+        ):
+            continue
+        title = f"QMT 端点异常：{name}"
+        text = f"端点 {name}（tag={row.get('tag_prefix') or '-'}）：{reason}"
+        if dry_run:
+            _log(f"[dry-run] alert: {title} / {text}")
+        else:
+            _send_alert(title, text)
+        if not dry_run:
+            try:
+                coll.update_one(
+                    {"_id": row["_id"]},
+                    {"$set": {"last_alert_at": now_ts, "last_alert_reason": health}},
+                )
+            except Exception as exc:  # noqa: BLE001
+                _log(f"endpoint alert state write failed: {exc}")
+    if checked:
+        _log(f"endpoint status checked: {checked}")
 
 
 def main() -> None:
@@ -326,16 +434,29 @@ def main() -> None:
     for account in accounts:
         sec_id = str(account["_id"])
         user_id = str(account.get("user_id") or "")
+        transport = _executor_transport(account)
         desired = bool(
             account.get("live_trading_enabled")
             and account.get("auto_manage")
             and _mapping_complete(account)
         )
+        account_row = finance["trader_accounts"].find_one(
+            {"user_id": user_id, "securities_account_id": sec_id}, sort=[("synced_at", -1)]
+        ) or {}
+        worker_row = finance["worker_status"].find_one(
+            {"user_id": user_id, "worker_id": f"quantTrader:{sec_id}"}
+        )
+        worker = worker_row or {}
+        worker_broker = worker.get("broker")
+        # Never let docker touch an account owned by the Windows shm stack —
+        # either declared via executor_transport or by a live shm worker.
+        is_shm = transport == EXECUTOR_TRANSPORT_SHM or worker_broker == "QmtShmBroker"
+        runtime_kind = "windows_shm" if is_shm else "docker_file"
         name = _container_name(account)
-        state = _container_state(name)
+        state = "n/a" if is_shm else _container_state(name)
 
         action = ""
-        if enabled and account.get("auto_manage"):
+        if enabled and account.get("auto_manage") and not is_shm:
             try:
                 if desired and state in ("missing", "created", "exited", "dead"):
                     if state == "missing" and not create_missing:
@@ -360,21 +481,27 @@ def main() -> None:
             except Exception as exc:  # noqa: BLE001 - one account must not stop the loop
                 action = f"error: {exc}"
                 _log(f"account {account.get('account_id')} action failed: {exc}")
+        elif is_shm:
+            action = "skip-windows-shm"
 
-        account_row = finance["trader_accounts"].find_one(
-            {"user_id": user_id, "securities_account_id": sec_id}, sort=[("synced_at", -1)]
-        ) or {}
-        worker_row = finance["worker_status"].find_one(
-            {"user_id": user_id, "worker_id": f"quantTrader:{sec_id}"}
-        ) or {}
         account_synced_at = account_row.get("synced_at")
-        worker_seen_at = worker_row.get("last_seen_at")
+        worker_seen_at = worker.get("last_seen_at")
+        broker_ok_at = worker.get("last_broker_ok_at")
+        gateway_ok = None
+        if runtime_kind == "windows_shm" and "last_broker_ok_at" in worker:
+            gateway_ok = bool(
+                isinstance(broker_ok_at, (int, float))
+                and broker_ok_at > 0
+                and (now_ts - float(broker_ok_at)) <= BROKER_OK_STALE_SECONDS
+            )
 
         health, reason = _health_for(
             account,
             container_state=state,
+            runtime_kind=runtime_kind,
             account_synced_at=account_synced_at,
             worker_seen_at=worker_seen_at,
+            worker_row=worker,
             now_ts=now_ts,
         )
         status = {
@@ -386,8 +513,14 @@ def main() -> None:
             "auto_manage": bool(account.get("auto_manage", False)),
             "mapping_complete": _mapping_complete(account),
             "desired_running": desired,
+            "executor_transport": transport,
+            "qmt_shm_tag": account.get("qmt_shm_tag"),
+            "runtime_kind": runtime_kind,
             "container_name": name,
             "container_state": state,
+            "worker_broker": worker_broker,
+            "gateway_ok": gateway_ok,
+            "broker_ok_at": broker_ok_at,
             "account_synced_at": account_synced_at,
             "worker_seen_at": worker_seen_at,
             "health": health,
@@ -405,9 +538,11 @@ def main() -> None:
                 {"securities_account_id": sec_id}, {"$set": status}, upsert=True
             )
         _log(
-            f"{account.get('account_id')} desired={desired} state={state} "
+            f"{account.get('account_id')} desired={desired} kind={runtime_kind} state={state} "
             f"health={health} action={action or '-'} ({reason})"
         )
+
+    _reconcile_endpoints(finance, in_window, now_ts, dry_run)
 
     if not in_window:
         _log("outside alert window; no alerts")

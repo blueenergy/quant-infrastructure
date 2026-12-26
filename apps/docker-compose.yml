@@ -502,61 +502,14 @@ services:
         max-size: "50m"
         max-file: "3"
 
-  # QMT realtime bridges, migrated off Windows (2026-10-10; see llm-wiki
-  # daily/2026-10-10). Host network + WSL mirrored loopback = container reaches
-  # the QMT RPC on Windows directly via 127.0.0.1:15609/15626. Configs are
-  # machine-local runtime files (gitignored in quant-data-engine), mounted
-  # read-only from the WSL checkout. quote_account_id 已入 JSON
-  # (<account-live-a>↔15609 quote 端, 2026-10-12 收编), 不再有 CLI override.
-  quant-realtime-dayk:
-    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-data-engine:${QUANT_DATA_ENGINE_IMAGE_TAG:-latest}
-    container_name: quant-realtime-dayk
-    profiles: ["data-engine-local"]
-    restart: unless-stopped
-    network_mode: host
-    working_dir: /app
-    command: >
-      python3 scripts/run_miniqmt_bridge.py
-      --config scripts/bigqmt_rpc_bridge.json
-      --loop
-    env_file:
-      - env/common.env
-      - env/quant-data-engine.env
-    volumes:
-      - /home/shuyolin/trading/quant-data-engine/scripts/bigqmt_rpc_bridge.json:/app/scripts/bigqmt_rpc_bridge.json:ro
-      # file transport 信箱：QMT 实盘端 cwd=bin.x64、root=bqbox
-      - /mnt/d/国金证券QMT交易端/bin.x64/bqbox:/app/bqbox
-      - ./logs/quant-realtime-dayk:/app/logs
-    logging:
-      driver: json-file
-      options:
-        max-size: "50m"
-        max-file: "3"
-
-  quant-realtime-minute:
-    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-data-engine:${QUANT_DATA_ENGINE_IMAGE_TAG:-latest}
-    container_name: quant-realtime-minute
-    profiles: ["data-engine-local"]
-    restart: unless-stopped
-    network_mode: host
-    working_dir: /app
-    command: >
-      python3 scripts/run_miniqmt_bridge.py
-      --config scripts/bigqmt_rpc_bridge.watchlist_minute_kline.json
-      --loop
-    env_file:
-      - env/common.env
-      - env/quant-data-engine.env
-    volumes:
-      - /home/shuyolin/trading/quant-data-engine/scripts/bigqmt_rpc_bridge.watchlist_minute_kline.json:/app/scripts/bigqmt_rpc_bridge.watchlist_minute_kline.json:ro
-      # 与 dayk 同一个 root，但 client_id 不同（信箱路径即身份）
-      - /mnt/d/国金证券QMT交易端/bin.x64/bqbox:/app/bqbox
-      - ./logs/quant-realtime-minute:/app/logs
-    logging:
-      driver: json-file
-      options:
-        max-size: "50m"
-        max-file: "3"
+  # [RETIRED 2026-12-25] quant-realtime-dayk / quant-realtime-minute moved to
+  # Windows-native processes over the QMTQ_GS_ shared-memory gateway
+  # (quant-data-engine/scripts/qmt_daily_supervisor.py --prod,
+  # qmt_minute_supervisor.py --prod). They must NOT be defined here: a full
+  # `./deploy.sh` runs `docker compose up` for every active-profile service and
+  # would restart them as a second writer of volume_price / minute_bars.
+  # The old quant-trader-guosen (Guosen file mailbox) was likewise replaced by
+  # the Windows shm trader (run by quantTrader/scripts/qmt_shm_supervisor.py).
 
   # 宽基指数盘中行情 poller：独立文件信箱（bqbox/index-quote），
   # 每 30 秒取 9 个宽基指数，2 分钟落一条 snapshot；不碰 dayk/minute 信箱。
@@ -645,35 +598,6 @@ services:
       - /mnt/d/国金证券QMT交易端/bin.x64/bqbox:/app/bqbox
       - ./data/quant-trader-live:/app/data
       - ./logs/quant-trader-live:/root/.local/share/quantTrader/logs
-    logging:
-      driver: json-file
-      options:
-        max-size: "50m"
-        max-file: "3"
-
-  # 国信 iQuant 交易端（实盘）。与 quant-trader-live 并行，互不干扰：
-  # 它是**另一个证券账户**（<account-live-b>），信号按 securities_account_id 隔离。
-  # iQuant 侧只跑 BIGQMT_TRADE_FILE（quote 仍走国金）；trade 策略自己答
-  # get_full_tick，所以不需要第二个 quote 模型。
-  # client_id 必须与 live 不同：两个容器共用一个 client_id 会互相覆盖 req.json。
-  quant-trader-guosen:
-    image: ${ACR_REGISTRY:-registry.example.com}/wukongquant/quant-trader:${QUANT_TRADER_IMAGE_TAG:-latest}
-    container_name: quant-trader-guosen
-    profiles: ["trader-local"]
-    restart: unless-stopped
-    network_mode: host
-    environment:
-      - TZ=Asia/Shanghai
-      - QUANT_TRADER_EXECUTION_OUTBOX_PATH=/app/data/execution_outbox.json
-    volumes:
-      # 配置在 apps/state/（已 gitignore）。下单闸门 rpc_allow_order_methods 是
-      # 唯一的总开关：false 时客户端侧直接拒发 ORDER_METHODS（redis_rpc.py:464），
-      # 策略侧烘焙值必须同时为 True。
-      - ./state/quant-trader-guosen/config.json:/app/config/config.json:ro
-      # 国信 iQuant 的 bqbox；策略侧 file.root=bqbox/trade
-      - /mnt/d/国信iQuant策略交易平台/bin.x64/bqbox:/app/bqbox
-      - ./state/quant-trader-guosen/data:/app/data
-      - ./state/quant-trader-guosen/logs:/root/.local/share/quantTrader/logs
     logging:
       driver: json-file
       options:
