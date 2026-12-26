@@ -139,9 +139,12 @@ services:
     image: nousresearch/hermes-agent:v1.1.1
     container_name: hermes
     restart: unless-stopped
-    #ports:
+    ports:
+      # Gateway 自带 Webapp（2026-12-26 由独立 hermes-dashboard 迁移而来；
+      # webapp.enabled/host/port 见 hermes-data/config.yaml）。
+      - "9119:9119"
       # 根路径 / 常为 404；OpenAI 兼容接口在 /v1/*，须带 Authorization: Bearer <API_SERVER_KEY>
-    #  - "8642:8642"
+      # - "8642:8642"
     healthcheck:
       test:
         [
@@ -175,36 +178,11 @@ services:
         max-file: "3"
 
   # ========================
-  # Hermes Web Dashboard
+  # Hermes Web Dashboard（已迁移）
   # ========================
-  # 勿与 gateway 共用 latest：Hub 上 latest 曾不含 dashboard 子命令导致容器反复重启。
-  # v1.1.1 起非 loopback 绑定强制认证，--insecure 已失效；登录密码由
-  # `hermes dashboard password` 写入 hermes-data/config.yaml 的 dashboard.basic_auth。
-  hermes-dashboard:
-    image: nousresearch/hermes-agent:v1.1.1
-    container_name: hermes-dashboard
-    restart: unless-stopped
-    command: ["dashboard", "--host", "0.0.0.0", "--port", "9119", "--no-open"]
-    ports:
-      - "9119:9119"
-    volumes:
-      - /home/shuyolin/hermes-data:/opt/data
-    environment:
-      - TZ=Asia/Shanghai
-      # 同网络下用服务名访问 gateway 健康检查与状态。
-      - GATEWAY_HEALTH_URL=http://hermes:8642
-      - GATEWAY_HEALTH_TIMEOUT=5
-      - HERMES_DISABLE_LAZY_INSTALLS=1
-    depends_on:
-      hermes:
-        condition: service_healthy
-    networks:
-      - quant-network
-    logging:
-      driver: json-file
-      options:
-        max-size: "20m"
-        max-file: "2"
+  # 2026-12-26 起独立 hermes-dashboard 服务已移除；上游标记 dashboard 后端
+  # deprecated，改由 gateway 内置 Webapp 在 9119 提供（认证沿用
+  # dashboard.basic_auth，配置 webapp.enabled/host/port 在 hermes-data/config.yaml）。
 
   # ========================
   # Portainer 容器管理（可选）
