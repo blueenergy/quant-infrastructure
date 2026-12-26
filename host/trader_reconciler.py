@@ -45,6 +45,7 @@ ALERT_WINDOWS = [((9, 40), (11, 30)), ((13, 5), (15, 0))]
 SYNC_STALE_SECONDS = 180
 WORKER_STALE_SECONDS = 180
 BROKER_OK_STALE_SECONDS = 180
+NODE_STALE_SECONDS = 120
 ALERT_MIN_INTERVAL_SEC = 1800
 MANAGED_NAME_PREFIX = "quant-trader"
 
@@ -140,7 +141,11 @@ def _executor_transport(account: dict) -> str:
 
 def _mapping_complete(account: dict) -> bool:
     if _executor_transport(account) == EXECUTOR_TRANSPORT_SHM:
-        return bool(account.get("qmt_account_id") and account.get("qmt_shm_tag"))
+        return bool(
+            account.get("qmt_account_id")
+            and account.get("qmt_shm_tag")
+            and account.get("executor_node_id")
+        )
     return bool(
         account.get("qmt_account_id")
         and account.get("qmt_mailbox_root")
@@ -333,6 +338,18 @@ def _health_for(
     return "ok", "正常"
 
 
+def _node_stale_reason(node_row: dict | None, now_ts: float) -> str | None:
+    """Node heartbeat stale => node_down; missing heartbeat yet is unknown."""
+    if not node_row:
+        return None
+    age = _age_seconds(node_row.get("last_seen_at"), now_ts)
+    if age is None:
+        return None
+    if age > NODE_STALE_SECONDS:
+        return f"Windows QMT 节点心跳已过期 {int(age)} 秒（节点 {node_row.get('node_id') or '-'}）"
+    return None
+
+
 def _maybe_alert(status: dict, in_window: bool, now_ts: float, dry_run: bool) -> None:
     health = status.get("health")
     if health in (None, "ok", "not_managed"):
@@ -347,7 +364,8 @@ def _maybe_alert(status: dict, in_window: bool, now_ts: float, dry_run: bool) ->
         title = f"交易实例异常：{status.get('account_id')}（Windows shm）"
         text = (
             f"账户 {status.get('account_id')}（{status.get('broker')}）"
-            f" Windows shm 实例（tag={status.get('qmt_shm_tag') or '-'}）："
+            f" Windows shm 实例（节点={status.get('executor_node_id') or '-'} "
+            f"tag={status.get('qmt_shm_tag') or '-'}）："
             f"{status.get('health_reason')}"
         )
     else:
@@ -373,22 +391,33 @@ def _reconcile_endpoints(finance, in_window: bool, now_ts: float, dry_run: bool)
     except Exception as exc:  # noqa: BLE001
         _log(f"endpoint status read failed: {exc}")
         return
+    nodes_by_id = {}
+    try:
+        for node_row in finance["qmt_nodes"].find({}):
+            if node_row.get("node_id"):
+                nodes_by_id[str(node_row["node_id"])] = node_row
+    except Exception:  # noqa: BLE001 - older deployments may not have qmt_nodes yet
+        nodes_by_id = {}
     checked = 0
     for row in rows:
         if row.get("enabled") is False:
             continue
         checked += 1
-        if row.get("gateway_ok") is True:
+        node_id = str(row.get("node_id") or "")
+        node_reason = (
+            _node_stale_reason(nodes_by_id.get(node_id), now_ts) if node_id else None
+        )
+        if row.get("gateway_ok") is True and not node_reason:
             continue
         if not in_window:
             continue
         name = row.get("endpoint_name") or row.get("tag_prefix") or "unknown"
-        reason = (
+        reason = node_reason or (
             row.get("detail")
             or row.get("health_reason")
             or "QMT 端点心跳过期或网关模型未加载"
         )
-        health = "endpoint_down"
+        health = "node_down" if node_reason else "endpoint_down"
         last_at = row.get("last_alert_at") or 0
         if (
             row.get("last_alert_reason") == health
@@ -396,7 +425,10 @@ def _reconcile_endpoints(finance, in_window: bool, now_ts: float, dry_run: bool)
         ):
             continue
         title = f"QMT 端点异常：{name}"
-        text = f"端点 {name}（tag={row.get('tag_prefix') or '-'}）：{reason}"
+        text = (
+            f"端点 {name}（节点={node_id or '-'} tag={row.get('tag_prefix') or '-'}）："
+            f"{reason}"
+        )
         if dry_run:
             _log(f"[dry-run] alert: {title} / {text}")
         else:
@@ -427,6 +459,14 @@ def main() -> None:
     now = datetime.now(TZ)
     now_ts = _now_ts()
     in_window = _in_alert_window(now, calendar)
+
+    nodes_by_id = {}
+    try:
+        for node_row in finance["qmt_nodes"].find({}):
+            if node_row.get("node_id"):
+                nodes_by_id[str(node_row["node_id"])] = node_row
+    except Exception:  # noqa: BLE001
+        nodes_by_id = {}
 
     accounts = list(
         finance["securities_accounts"].find({"account_type": "real"}).sort("created_at", 1)
@@ -504,6 +544,13 @@ def main() -> None:
             worker_row=worker,
             now_ts=now_ts,
         )
+        executor_node_id = account.get("executor_node_id")
+        if is_shm and account.get("live_trading_enabled"):
+            node_reason = _node_stale_reason(
+                nodes_by_id.get(str(executor_node_id or "")), now_ts
+            )
+            if node_reason:
+                health, reason = "node_down", node_reason
         status = {
             "securities_account_id": sec_id,
             "user_id": user_id,
@@ -514,6 +561,7 @@ def main() -> None:
             "mapping_complete": _mapping_complete(account),
             "desired_running": desired,
             "executor_transport": transport,
+            "executor_node_id": executor_node_id,
             "qmt_shm_tag": account.get("qmt_shm_tag"),
             "runtime_kind": runtime_kind,
             "container_name": name,

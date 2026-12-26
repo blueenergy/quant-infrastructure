@@ -128,6 +128,7 @@ class ReconcilerShmTest(unittest.TestCase):
             "qmt_account_id": "330030210437",
             "qmt_shm_tag": "QMTEV_GS_",
             "executor_transport": "qmt_shm",
+            "executor_node_id": "quantworks",
         }
         row.update(overrides)
         return row
@@ -136,6 +137,7 @@ class ReconcilerShmTest(unittest.TestCase):
         account = self._shm_account(qmt_mailbox_root=None, trader_client_id=None)
         self.assertTrue(reconciler._mapping_complete(account))
         self.assertFalse(reconciler._mapping_complete(self._shm_account(qmt_shm_tag=None)))
+        self.assertFalse(reconciler._mapping_complete(self._shm_account(executor_node_id=None)))
 
     def test_create_container_refuses_shm_account(self):
         fake_docker = _FakeDocker()
@@ -197,6 +199,22 @@ class ReconcilerShmTest(unittest.TestCase):
             now_ts=now,
         )
         self.assertEqual(health, "not_running")
+
+
+class ReconcilerNodeTest(unittest.TestCase):
+    def test_node_stale_reason_fresh_stale_and_unknown(self):
+        now = 1_000_000.0
+        self.assertIsNone(
+            reconciler._node_stale_reason({"node_id": "n", "last_seen_at": now - 30}, now)
+        )
+        stale = reconciler._node_stale_reason(
+            {"node_id": "n", "last_seen_at": now - 300}, now
+        )
+        self.assertIn("心跳已过期", stale)
+        self.assertIsNone(
+            reconciler._node_stale_reason({"node_id": "n", "created_at": now}, now)
+        )
+        self.assertIsNone(reconciler._node_stale_reason({}, now))
 
 
 if __name__ == "__main__":
