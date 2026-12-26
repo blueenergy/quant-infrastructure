@@ -169,6 +169,10 @@ services:
       - HERMES_DISABLE_LAZY_INSTALLS=1
 
     command: ["gateway", "run"]
+    extra_hosts:
+      # llm-proxy (ccp) 在宿主机 docker0 网关 172.17.0.1:8787 额外监听；
+      # 容器内用 host.docker.internal:8787/v1 走 providers.ccp（见 hermes-data/config.yaml）。
+      - "host.docker.internal:host-gateway"
     networks:
       - quant-network
     logging:
