@@ -133,10 +133,10 @@ services:
   # Hermes Agent 网关
   # ========================
   hermes:
-    # Pin by digest: `latest` manifest check hangs on hosts whose Docker Hub
-    # mirror stalls for nousresearch repos; digest = the build running since
-    # 2026-08-17 (newer than the v2026.4.23 used by hermes-dashboard).
-    image: nousresearch/hermes-agent@sha256:0f18f54cfcce6d434682a5cf9258bb405c6effe801ee6eea44462af1a2626cde
+    # Upgraded 2026-12-26 to v1.1.1 (was digest 0f18f54c = v0.20.1 / 2026-08-13).
+    # Pulled via docker.1ms.run mirror then retagged; the old daocloud mirror
+    # stalls on Docker Hub manifest checks for nousresearch repos.
+    image: nousresearch/hermes-agent:v1.1.1
     container_name: hermes
     restart: unless-stopped
     #ports:
@@ -161,6 +161,9 @@ services:
       - API_SERVER_ENABLED=${HERMES_API_SERVER_ENABLED:-true}
       - API_SERVER_HOST=0.0.0.0
       - API_SERVER_KEY=${HERMES_API_SERVER_KEY:-dev-hermes-api-key-change-me}
+      # 旧镜像内置该开关；v1.1.1 去掉了默认值，不设会在每次启动尝试联网
+      # 安装默认插件（github 不通时卡 100-300s）。
+      - HERMES_DISABLE_LAZY_INSTALLS=1
 
     command: ["gateway", "run"]
     networks:
@@ -175,12 +178,13 @@ services:
   # Hermes Web Dashboard
   # ========================
   # 勿与 gateway 共用 latest：Hub 上 latest 曾不含 dashboard 子命令导致容器反复重启。
+  # v1.1.1 起非 loopback 绑定强制认证，--insecure 已失效；登录密码由
+  # `hermes dashboard password` 写入 hermes-data/config.yaml 的 dashboard.basic_auth。
   hermes-dashboard:
-    image: nousresearch/hermes-agent:v2026.4.23
+    image: nousresearch/hermes-agent:v1.1.1
     container_name: hermes-dashboard
     restart: unless-stopped
-    # 无 --insecure 时多版本仅绑 127.0.0.1，宿主机 port 映射无法连上；仅私网/受信环境用 --insecure。
-    command: ["dashboard", "--host", "0.0.0.0", "--port", "9119", "--no-open", "--insecure"]
+    command: ["dashboard", "--host", "0.0.0.0", "--port", "9119", "--no-open"]
     ports:
       - "9119:9119"
     volumes:
@@ -190,6 +194,7 @@ services:
       # 同网络下用服务名访问 gateway 健康检查与状态。
       - GATEWAY_HEALTH_URL=http://hermes:8642
       - GATEWAY_HEALTH_TIMEOUT=5
+      - HERMES_DISABLE_LAZY_INSTALLS=1
     depends_on:
       hermes:
         condition: service_healthy
