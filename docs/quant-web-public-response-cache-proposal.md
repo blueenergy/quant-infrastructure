@@ -8,6 +8,8 @@
 > v3 —— 按 PR #4 二轮自动评审意见：部署改停 cron 并给脚本加配置指纹重建（`flock` 自锁问题）、
 > cache key 按接口参数白名单（query 泛洪）、`use_stale` 默认只留 `updating`、白名单改精确匹配 `location =`、
 > `inactive` 提到 12h、文档脱敏为占位符。
+> v4 —— 按 PR #4 自动评审意见：白名单首版只收无参数或有限枚举参数接口、参数 key 用 `map` 归一化并绕过非法值、
+> 写明"只缓存 200、禁写非 2xx / `any`"硬约束、补匿名先行写缓存的验收用例、说明 304/HEAD 口径。
 >
 > 地址约定：本仓库为公开仓库，文档中不写真实公网 IP / tailnet IP / 后端地址，
 > 统一用 `<public-host>`、`<tailnet-node-ip>`、`<backend-host>` 占位（与 `scripts/update_public_web_254.sh`
@@ -86,6 +88,10 @@
 2. **nginx 默认缓存行为**：不缓存带 `Set-Cookie` 或 `Cache-Control: private / no-store / no-cache`
    的响应；上游不给缓存头且没有 `proxy_cache_valid` 则不缓存；默认只缓存 GET/HEAD。
    **禁止** `proxy_ignore_headers` 绕过上游缓存头。
+   **硬约束**：白名单 location 的 `proxy_cache_valid` 只允许写 `200 <ttl>`；**禁止对非 2xx 状态码写
+   `proxy_cache_valid`（4xx/5xx/304 一律不缓存），`proxy_cache_valid any` 一律禁止**——否则匿名或
+   带 token 的 401/403/429/错误页会被缓存 6h 发给所有人。同理禁止用 `proxy_cache_valid 200 4xx`
+   之类把匿名错误响应写进缓存。
 3. **失效只有 TTL**。本地 `quant-api` 写库后无法通知公网缓存（首版不做 purge）。
    如果将来需要写后失效，另加一个仅 tailnet 可达、带内部 key 的 purge location（本次不做）。
 4. **公网刷量风险**：缓存命中接口可被未登录请求打，虽然不打到本地，但会消耗公网主机带宽/CPU；
@@ -99,6 +105,12 @@
      `$uri`（不含 args）；有参数的接口只把**后端 handler 实际读取的参数**显式拼进 key（见 §5.2），
      参数集合必须来自 §6 审计，不能图省事用 `$args`。
    - 两者共同前提：cache key 只由「常量前缀 + 已审计的 URI/参数」构成，与请求头、未声明参数无关。
+   - **参数取值必须白名单归一化，不得把原始 `$arg_*` 直接拼进 key**：`$arg_code` 是未转义的客户端原始值，
+     nginx 层没有格式约束，直接进 key 与 §4.5 要堵的 `$args` 泛洪是同一个面。**首版白名单只收
+     "无参数接口"或"参数取值是有限枚举的接口"**；带自由字符串/分页/任意数值等参数空间无界的接口
+     一律不改 location，直接走原 `/api/` 回源。确需按参数缓存时，先在 `00-cache.conf`（http 级）用
+     `map` 枚举合法值归一化，key 只用归一化后的变量，非法值通过 `proxy_cache_bypass` 绕过缓存
+     （见 §5.2 模板片段）。
 6. **`proxy_cache_use_stale` 会让"陈旧窗口"突破 TTL**：`error timeout` 下 nginx 没有原生的最大 stale
    时长，上游（tailnet 或 quant-api）持续故障期间会一直返回过期缓存，TTL 6h 的条目可能陈旧一整天，
    且响应仍是 200、前端无感知。所以默认**只开 `updating`**（并发更新期间返回旧值，窗口受上游超时约束），
@@ -164,10 +176,9 @@ location = /api/<exact-path> {
     proxy_cache api_cache;
     # 无 query 参数接口用 $uri（不含 args）：随机 ?_=<rand> 不会生成新 key
     proxy_cache_key "quant-web:$uri";
-    # 有参数的接口才用下面这行，且只列后端 handler 实际读取的参数（见下）
-    # proxy_cache_key "quant-web:$uri?code=$arg_code&period=$arg_period";
+    # 有参数的接口只能用 map 归一化后的变量，见下方片段；禁止直接拼 $arg_*
     proxy_cache_methods GET HEAD;
-    proxy_cache_valid 200 30s;          # TTL 按 §5.4 分类
+    proxy_cache_valid 200 30s;          # 只缓存 200；4xx/5xx/304 不缓存（§4.2 硬约束）
     proxy_cache_lock on;                # 合并并发回源
     proxy_cache_use_stale updating;     # 只开 updating；不开 error timeout（陈旧无上限，见 §4.6）
     add_header X-Cache-Status $upstream_cache_status always;
@@ -185,9 +196,50 @@ location = /api/<exact-path> {
 注意：
 
 - **cache key 规则**：无参数接口 `proxy_cache_key "quant-web:$uri";`；有参数接口把 §6 审计中后端
-  handler 实际声明的 query 参数逐个写成 `$arg_<name>` 拼进 key（顺序固定、不含未声明参数），
-  不直接拼 `$args` / `$request_uri`。取值空间无界的参数（任意字符串/分页等）先用 `map` 白名单归一化，
-  非法值直接回源不缓存或 400，避免"同一参数刷无限 key"（见 §4.5）。
+  handler 实际声明的 query 参数逐个拼进 key（顺序固定、不含未声明参数），不直接拼 `$args` /
+  `$request_uri`，也**不直接拼原始 `$arg_*`**。首版白名单**只收无参数或参数取值是有限枚举的接口**；
+  带自由字符串、分页等无界参数的接口一律不改 location，直接走原 `/api/` 回源（§4.5）。
+- **按参数缓存的模板片段**（`map` 必须放 http 级，即 `00-cache.conf`，且枚举值来自 §6 审计）：
+  ```nginx
+  # 00-cache.conf（http 级）：枚举每个参数的合法取值；未列出的值归一化为空串
+  map $arg_code $cache_code {
+      default    "";
+      "600000"   "600000";
+      "000001"   "000001";
+  }
+  map $arg_period $cache_period {
+      default    "";
+      "1d"       "1d";
+      "1w"       "1w";
+  }
+  # 任一参数非法 ⇒ bypass 缓存（不读也不写），直接回源
+  map $cache_code $cache_param_bypass {
+      ""       1;
+      default  0;
+  }
+  map $cache_period $cache_period_bypass {
+      ""       1;
+      default  0;
+  }
+  ```
+  ```nginx
+  location = /api/<param-path> {
+      # ……安全头、limit_req、proxy_pass 同无参数模板……
+      proxy_cache api_cache;
+      proxy_cache_key "quant-web:$uri?code=$cache_code&period=$cache_period";
+      proxy_cache_bypass $cache_param_bypass $cache_period_bypass;
+      proxy_no_cache $cache_param_bypass $cache_period_bypass;
+      proxy_cache_valid 200 30s;
+  }
+  ```
+  非法参数值不计入 key（key 里是空串）且被 `proxy_cache_bypass` 强制绕过缓存，不会用任意值扩张 key。
+- **304 / HEAD 口径**：
+  - `proxy_cache_valid 200 <ttl>` 只缓存 200；4xx/5xx/304 一律不缓存（§4.2 硬约束）。带
+    `If-None-Match` / `If-Modified-Since` 的条件请求在命中缓存时由 nginx 基于缓存响应回 304；
+    MISS 时若上游直接回 304，该响应不落缓存。因此 §8 验收「第 1 次 MISS、第 2 次 HIT」一律用
+    **不带条件头**的 `curl`，带条件头时 `$upstream_cache_status` 统计口径以不含条件的请求为准。
+  - `proxy_cache_methods GET HEAD` 允许缓存 HEAD（nginx 默认 `proxy_cache_convert_head on`，HEAD
+    回源按 GET 取完整响应、命中时只回头不带 body）；验收同样以 GET 为准，HEAD 只用于确认状态码/头一致。
 - **不要碰** `location = /api/assistant/chat/stream`（SSE，已有 `proxy_cache off`，精确匹配优先）；
 - `location /api/` 里带 `Upgrade`/`Connection $connection_upgrade`，白名单块不要复制；
 - `proxy_cache_valid` 的 TTL 按数据类别定，建议区间见 §5.4；
@@ -222,6 +274,9 @@ location = /api/<exact-path> {
 - URI 一栏**填完整 path**，不填 router 前缀；带路径参数的写正则模板。
 - query 参数一栏决定 `proxy_cache_key` 怎么拼：只有这里列出的参数才进 key，未列出的参数一律不进 key
   （所以必须确认后端确实不读它们）。
+- **首版白名单只收"无参数"或"参数取值是有限枚举"的接口**；带自由字符串/分页等参数空间无界的接口
+  不列入白名单、不改 location，直接走原 `/api/` 回源。需要按枚举参数缓存时，必须同时给出
+  `00-cache.conf` 的 `map` 枚举表（非法值绕过缓存不读写，见 §5.2）。
 - TTL 粗分：盘中行情 10–30s；榜单/评分/热榜 1–5min；基础资料/成分股/日历 30min–6h。
 
 ### 5.5 修改 `apps/docker-compose.115.yml`
@@ -265,14 +320,20 @@ location = /api/<exact-path> {
 ## 8. 观测与验收
 
 - 日志：`cache=$upstream_cache_status` 写入 access.log；`docker logs quant-web | grep 'cache=HIT'` 计数。
-- 验收：同一 URI 连发两次 → 第 1 次 `MISS`、第 2 次 `HIT`；带/不带 token 响应一致
-  （且缓存 `HIT` 后匿名请求拿到的内容 = 带 token 的内容，必须本身可公开）；
+- 验收：同一 URI 连发两次（不带条件头）→ 第 1 次 `MISS`、第 2 次 `HIT`；
+  **写入口校验（顺序不能反）**：先清缓存，用**匿名（不带 token）**请求一个白名单接口使其 MISS 写入缓存，
+  再带有效 token 请求同一 URL → 响应必须与匿名响应**逐字节一致**（`cmp`/`diff` 比对 body 与状态码）；
+  随后再反向测一次（带 token 先写、匿名再读）也须逐字节一致；且缓存 `HIT` 后匿名请求拿到的内容
+  必须本身可公开（不能在实测中看到任何个人化字段）；
+  非 2xx 不缓存：匿名或带 token 触发 401/403/429/5xx 时响应无缓存写入（再次正常请求仍回源）。
   随机伪造 `Host` 连发 → 不会产生新的缓存条目（对同一 URI 仍 `HIT`）；
   同一 URI 追加随机 `?_=<rand>` 或调换 query 参数顺序 → 仍命中同一 key，缓存条目数不增长
-  （`/var/cache/nginx/api` 文件数 / `keys_zone` 占用不变）；有参数接口只按白名单参数区分 key；
+  （`/var/cache/nginx/api` 文件数 / `keys_zone` 占用不变）；有参数接口只按白名单参数区分 key，
+  非法参数值走 `proxy_cache_bypass`（响应无 `X-Cache-Status: HIT`、不新增缓存条目）；
   未列入白名单的子路径（如 `/api/<endpoint>/extra`）→ 走 `/api/` 回源，不带缓存（响应无 `X-Cache-Status`）；
-  上游故障演练：临时把 `BACKEND_URL` 指向黑洞端口/停 quant-api → 白名单接口返回 502/504（不是无限期
-  `STALE` 旧数据），日志 `cache=` 字段可见 `STALE`/`EXPIRED` 区分；
+  上游故障演练（**必须在临时容器或副本上做，不改生产 `BACKEND_URL`、不停生产 `quant-api`**）：
+  临时把 `BACKEND_URL` 指向黑洞端口 → 白名单接口返回 502/504（不是无限期 `STALE` 旧数据），
+  日志 `cache=` 字段可见 `STALE`/`EXPIRED` 区分；
   `/docs` `/api/mcp` `/assistant` `/ws` 仍 404；安全头 4 条齐全；容器 healthy、内存 < 100m；
   SSE 的 `/api/assistant/chat/stream` 不受影响（仍是 `proxy_buffering off`）。
 - 观察 1–2 个交易日；命中率过低（如 < 20%）或出现 TTL 陈旧投诉 → 回滚。
